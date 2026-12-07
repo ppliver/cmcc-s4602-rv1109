@@ -72,12 +72,18 @@ VERIFY = [
     (f"fatload mmc 1 {LOAD} system_b.img", 60, [f"{SYS_SIZE} bytes read"]),
     (f"crc32 {LOAD} {M9_LEN}", 60, [SYS_CRC]),
 ]
-# 写阶段：先 boot_b 后 system_b，各自 erase/write/readback/crc 全闭环
+# 写阶段：每个分区写之前必须重新 fatload 对应镜像！
+# （VERIFY 的最后一步会把 44MB system_b.img 加载到 LOAD，冲掉先前加载的
+#   boot_b.img —— 不重载就会把 system_b 前 4MB 写进 boot_b，教训 2026-12-07）
 WRITE = [
+    (f"fatload mmc 1 {LOAD} boot_b.img", 40, [f"{BOOT_SIZE} bytes read"]),
+    (f"crc32 {LOAD} {B6_LEN}", 40, [BOOT_CRC]),
     (f"mtd erase spi-nand0 {B6_OFF} {B6_LEN}", 120, []),
     (f"mtd write spi-nand0 {LOAD} {B6_OFF} {B6_LEN}", 120, []),
     (f"mtd read  spi-nand0 {RDCK} {B6_OFF} {B6_LEN}", 60, []),
     (f"crc32 {RDCK} {B6_LEN}", 40, [BOOT_CRC]),
+    (f"fatload mmc 1 {LOAD} system_b.img", 60, [f"{SYS_SIZE} bytes read"]),
+    (f"crc32 {LOAD} {M9_LEN}", 60, [SYS_CRC]),
     (f"mtd erase spi-nand0 {M9_OFF} {M9_LEN}", 240, []),
     (f"mtd write spi-nand0 {LOAD} {M9_OFF} {M9_LEN}", 240, []),
     (f"mtd read  spi-nand0 {RDCK} {M9_OFF} {M9_LEN}", 240, []),
