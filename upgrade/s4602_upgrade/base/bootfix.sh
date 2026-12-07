@@ -207,6 +207,10 @@ if [ -f /data/www/swapp_patched.xz ] && [ ! -x /tmp/swapp_patched ]; then
   xz -dkc /data/www/swapp_patched.xz > /tmp/swapp_patched
   chmod +x /tmp/swapp_patched
 fi
+# ---- 2b) AI feature switches: build /tmp/libpatch per modules.conf EARLY ----
+# (prep is idempotent + fast; doing it here keeps the swap window sub-second:
+#  vendor swapp keeps feeding the watchdog while we prepare patched libs)
+sh /data/www/swapp_ctl.sh prep > /tmp/swapp_ctl_prep.log 2>&1
 
 # ---- 3) wait for factory chain: any swapp process (original or patched) ----
 i=0
@@ -222,7 +226,8 @@ if [ -x /tmp/swapp_patched ]; then
     P=$(ps w | grep '[s]wapp' | grep -v 'swapp_patched' | grep -v grep | head -1 | awk '{print $1}')
     kill -9 "$P" 2>/dev/null
     RKFPS=25 LIBRNNN_RUNTIME_PATH=/system/lib/librknn_runtime.so \
-    LD_LIBRARY_PATH=/system/lib/algorithms:/system/lib:/system/lib \
+    rkaiq_runtime_dbg_en=0 \
+    LD_LIBRARY_PATH=/tmp/libpatch:/system/lib/algorithms:/system/lib:/system/lib \
     /tmp/swapp_patched > /tmp/swapp.log 2>&1 &
     echo "swapped original(pid $P) -> patched(pid $!)"
   else

@@ -133,6 +133,27 @@
     <div class="hint">go2rtc = WEB 预览（stream.html 的 WebRTC/HLS/MSE）+ RTSP :8554，rtp2pipe 是其拉流子进程，随开关一起启停。<b>关闭可显著降低 CPU</b>，重启设备后仍保持关闭；内网 UDP 推流（QGC）与云链路不受影响。开启即刻生效。</div>
   </div>
 
+  <div class="card">
+    <h2><span class="dot" id="adot"></span>AI 功能开关（swapp）</h2>
+    <div class="row" id="feat_rows">
+      <span class="k">移动侦测</span><span class="pill" id="pill_easymd">--</span>
+      <button class="ghost" id="btn_easymd" onclick="toggleFeat('easymd')">--</button>
+    </div>
+    <div class="row">
+      <span class="k">人形检测</span><span class="pill" id="pill_iva">--</span>
+      <button class="ghost" id="btn_iva" onclick="toggleFeat('iva')">--</button>
+    </div>
+    <div class="row">
+      <span class="k">运动估计(3DNR)</span><span class="pill" id="pill_motion">--</span>
+      <button class="ghost" id="btn_motion" onclick="toggleFeat('motion')">--</button>
+    </div>
+    <div class="row">
+      <span class="k">NR增益线程</span><span class="pill" id="pill_kg">--</span>
+      <button class="ghost" id="btn_kg" onclick="toggleFeat('kg')">--</button>
+    </div>
+    <div class="hint">移动侦测/人形检测为云端智能识别功能；运动估计与 NR 增益线程服务于 3D 降噪画质。<b>关闭可降低 CPU</b>（合计约 40~65%），设置持久化、重启保持。切换需重启 swapp（约 40 秒，期间预览与推流短暂中断）。运动估计/NR 增益关闭后弱光下噪点可能增多，可随时开回。</div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
 <script>
@@ -163,6 +184,17 @@ async function refresh(){
       $("mdot").className = "dot " + (on ? "on" : "off");
       $("mod_btn").textContent = on ? "关闭预览服务" : "开启预览服务";
       $("mod_btn").dataset.on = on ? "1" : "0";
+      /* AI 功能开关状态 */
+      const restart = m.swapp_pid && m.swapp_pid > 0;
+      $("adot").className = "dot " + (restart ? "on" : "off");
+      for (const f of ["easymd","iva","motion","kg"]) {
+        const en = m[f] !== "off";
+        $("pill_"+f).textContent = restart ? (en ? "开启" : "已停用") : "重启中";
+        $("pill_"+f).className = "pill " + (restart ? (en ? "on" : "off") : "off");
+        const btn = $("btn_"+f);
+        btn.textContent = en ? "停用" : "启用";
+        btn.dataset.on = en ? "1" : "0";
+      }
     }catch(e){ $("mod_pill").textContent = "--"; }
     $("cdot").className = "dot " + (cloudOn ? "on" : "off");
     /* para: "k = v;k = v;..." */
@@ -222,6 +254,20 @@ async function toggleModules(){
   }catch(e){ toast("请求失败"); }
   if(btn) { btn.disabled = false; }
   setTimeout(refresh, 2500);
+}
+
+async function toggleFeat(feat){
+  const btn = $("btn_"+feat);
+  const on = btn.dataset.on === "1";
+  const names = {easymd:"移动侦测", iva:"人形检测", motion:"运动估计(3DNR)", kg:"NR增益线程"};
+  if(!confirm((on ? "停用 " : "启用 ") + names[feat] + "？\nswapp 将重启（约 40 秒，预览/推流短暂中断），设置持久化。")) return;
+  btn.disabled = true; btn.textContent = on ? "停用中..." : "启用中...";
+  try{
+    const d = await (await fetch("/api/modules?" + feat + "=" + (on ? "off" : "on"))).json();
+    toast(d.ok ? d.msg : ("失败: " + d.msg));
+  }catch(e){ toast("请求失败"); }
+  btn.disabled = false;
+  setTimeout(refresh, 3000);
 }
 refresh(); setInterval(refresh, 2000);
 </script>

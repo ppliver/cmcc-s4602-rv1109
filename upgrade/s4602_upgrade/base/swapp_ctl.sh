@@ -1,0 +1,136 @@
+#!/bin/sh
+# swapp_ctl.sh - swapp AI 功能开关控制（bootfix 与 webd 共用单一入口）
+#
+# modules.conf 开关（缺省=1 全开；置 0 表示停用该功能）：
+#   easymd=0  移动侦测 EASY_MD（libmd_share.so, ~11% CPU）
+#   iva=0     人形检测 IVA（librockiva.so, ~14% CPU）
+#   motion=0  ANR 运动估计 motionDetectThread（librkaiq.so, ~26% CPU）
+#   kg=0      NR 增益参数 kgThread（librkaiq.so, ~16% CPU）
+#   go2rtc=1  预览服务（另一开关，见 webd /api/modules）
+#
+# 机制：把 vendor 库复制到 /tmp/libpatch 并打字节补丁，swapp 启动时用
+# LD_LIBRARY_PATH=/tmp/libpatch:... 让补丁版优先加载。vendor /system 库
+# 只读不动，开关=删补丁库+重启 swapp，随时可逆。
+# 补丁点/字节与 tools/patch_libs.py 完全一致（字节级验证过）。
+#
+# 用法：
+#   swapp_ctl.sh prep      # 按 modules.conf 重建 /tmp/libpatch（幂等，快）
+#   swapp_ctl.sh start     # prep + 启动 swapp_patched（喂狗接管，不等待）
+#   swapp_ctl.sh restart   # 杀 h264out+swapp -> prep -> start -> IQ settle 30s
+#                          #   -> 重建 h264out（webd 开关切换走这条，后台执行）
+
+CONF=/data/www/modules.conf
+
+# 默认值（modules.conf 缺失或键缺失时）
+easymd=1; iva=1; motion=1; kg=1
+[ -f $CONF ] && . $CONF 2>/dev/null
+
+# ---- 补丁字节（ARM 指令，八进制转义，busybox printf 实测支持）----
+# RET0 = mov r0,#0; bx lr  = e3a00000 e12fff1e
+# NOP  = mov r0,r0         = e1a00000
+RET0='\343\240\000\000\341\057\377\036'
+NOP='\341\240\000\000'
+
+prep() {
+  STAMP="$easymd$iva$motion$kg"
+  mkdir -p /tmp/libpatch
+  if [ "$(cat /tmp/libpatch/.stamp 2>/dev/null)" = "$STAMP" ]; then
+    return 0
+  fi
+  rm -f /tmp/libpatch/lib*.so* /tmp/libpatch/.stamp 2>/dev/null
+  if [ "$easymd" = "0" ]; then
+    # A: move_detection_async_send @0x68b8(26808) -> ret 0
+    cp -L /system/lib/libmd_share.so /tmp/libpatch/libmd_share.so 2>/dev/null && \
+    printf "$RET0" | dd of=/tmp/libpatch/libmd_share.so bs=1 seek=26808 conv=notrunc 2>/dev/null
+    echo "libpatch: libmd_share patched (easymd off)"
+  fi
+  if [ "$iva" = "0" ]; then
+    # B: ROCKIVA_PushFrame @0x108bc(67772) -> ret 0
+    cp -L /system/lib/algorithms/librockiva.so /tmp/libpatch/librockiva.so 2>/dev/null && \
+    printf "$RET0" | dd of=/tmp/libpatch/librockiva.so bs=1 seek=67772 conv=notrunc 2>/dev/null
+    echo "libpatch: librockiva patched (iva off)"
+  fi
+  if [ "$motion" = "0" ] || [ "$kg" = "0" ]; then
+    cp -L /system/lib/librkaiq.so /tmp/libpatch/librkaiq.so 2>/dev/null && \
+    { [ "$motion" = "0" ] && printf "$NOP" | dd of=/tmp/libpatch/librkaiq.so bs=1 seek=645352 conv=notrunc 2>/dev/null
+      [ "$kg" = "0" ] && printf "$RET0" | dd of=/tmp/libpatch/librkaiq.so bs=1 seek=649380 conv=notrunc 2>/dev/null
+      true; }
+    echo "libpatch: librkaiq patched (motion=$motion kg=$kg)"
+  fi
+  echo "$STAMP" > /tmp/libpatch/.stamp
+  sync
+}
+
+start_swapp() {
+  # bootfix 已换血过；此处幂等：已在跑则不动
+  if ps w | grep '[s]wapp_patched' >/dev/null 2>&1; then
+    echo "swapp_patched already running"
+    return 0
+  fi
+  if [ ! -x /tmp/swapp_patched ]; then
+    if [ -f /data/www/swapp_patched.xz ]; then
+      xz -dkc /data/www/swapp_patched.xz > /tmp/swapp_patched
+      chmod +x /tmp/swapp_patched
+    else
+      echo "WARN: swapp_patched missing"; return 1
+    fi
+  fi
+  # rkaiq_runtime_dbg_en=0：显式关闭 IQ 调试 dump 通道（官方 env 机制）
+  RKFPS=25 \
+  LIBRNNN_RUNTIME_PATH=/system/lib/librknn_runtime.so \
+  rkaiq_runtime_dbg_en=0 \
+  LD_LIBRARY_PATH=/tmp/libpatch:/system/lib/algorithms:/system/lib:/system/lib \
+  /tmp/swapp_patched > /tmp/swapp.log 2>&1 &
+  echo "swapp_patched started (libpatch: easymd=$easymd iva=$iva motion=$motion kg=$kg)"
+}
+
+start_h264out() {
+  # 与 bootfix ---- 6) 段一致
+  if ps w | grep '[h]264out' >/dev/null 2>&1; then
+    echo "h264out already running"; return 0
+  fi
+  . /data/www/stream.conf 2>/dev/null
+  if [ "$w" = "1920" ]; then CAPW="--capw 2560 --caph 1440"; else CAPW=""; fi
+  rm -f /tmp/h264out.log
+  /tmp/rtlib/rtlib/ld-linux-armhf.so.3 \
+    --library-path /tmp/rtlib/rtlib:/system/lib:/lib \
+    /tmp/h264out_v4 --src nv12 --dev /dev/video21 \
+    --ip ${ip:-192.168.6.88} --port ${port:-5600} \
+    --w ${w:-1280} --h ${h:-720} --fps ${fps:-25} \
+    --kbps ${kbps:-1500} --gop ${gop:-25} \
+    --codec ${codec:-h264} --pace ${pace:-3} --cir ${cir:-2} $CAPW \
+    --mirror 127.0.0.1:5602 \
+    > /tmp/h264out.log 2>&1 &
+  echo "h264out restarted (conf: ${w:-1280}x${h:-720} ${codec:-h264})"
+}
+
+kill_proc() {  # kill_proc <grep-pattern>
+  for P in $(ps w | grep "$1" | grep -v grep | awk '{print $1}'); do
+    kill -9 "$P" 2>/dev/null
+  done
+}
+
+case "$1" in
+  prep)
+    prep
+    ;;
+  start)
+    prep
+    start_swapp
+    ;;
+  restart)
+    # webd 开关切换路径：先杀 h264out（它持有旧 ISP 会话），再杀 swapp
+    kill_proc '[h]264out'
+    kill_proc '[s]wapp'
+    sleep 1
+    prep
+    start_swapp
+    # IQ settle（与 bootfix 一致 30s+5s），然后重建 h264out
+    sleep 35
+    start_h264out
+    echo "restart done"
+    ;;
+  *)
+    echo "usage: swapp_ctl.sh prep|start|restart"
+    ;;
+esac

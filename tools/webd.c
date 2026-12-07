@@ -4,8 +4,10 @@
  *   GET /api/status      → JSON 状态（推流进程/实测fps/延迟/云链路/para）
  *   GET /api/stream      → ?action=start|stop&res=720p|1080p|1440p&kbps=500..6000&fps=15|20|25|30&gop=10..120
  *   GET /api/cloud       → ?on=1|0  (默认路由开关 = 云链路开关)
- *   GET /api/modules     → ?go2rtc=on|off  (go2rtc+rtp2pipe 开关, 持久化 modules.conf;
- *                          无参数 = 查询两者状态)
+ *   GET /api/modules     → ?go2rtc=on|off      (预览服务开关, 持久化 modules.conf)
+ *                        → ?easymd|iva|motion|kg=on|off  (AI 功能开关, 后台重启 swapp,
+ *                          经 swapp_ctl.sh 打补丁库 /tmp/libpatch, 持久化 modules.conf)
+ *                          无参数 = 查询全部状态(pids + 各开关值)
  * 静态编译，busybox sh 执行外部动作。仅限内网使用。
  */
 #include <stdio.h>
@@ -331,7 +333,7 @@ static void api_cloud(int fd, const char *q) {
     }
 }
 
-/* ---------- /api/modules：go2rtc(+rtp2pipe) 服务开关 ----------
+/* ---------- /api/modules：go2rtc(+rtp2pipe) 服务开关 + AI 功能开关 ----------
  * rtp2pipe 是 go2rtc 的 exec producer 子进程，单独开关无意义，
  * 一个开关控两个。持久化写 /data/www/modules.conf 的 go2rtc=0|1：
  * bootfix 开机段与 20s watchdog 都会重读该文件，off 后重启/守护
@@ -410,6 +412,24 @@ static void go2rtc_start(void) {
     /* 必须 cd /data/www：go2rtc 用相对路径找 go2rtc.yaml */
     run("cd /data/www && /tmp/go2rtc_linux_arm > /tmp/go2rtc.log 2>&1 &");
 }
+/* 读 k=v（返回 1 命中），配合 conf_set 做状态回显 */
+static int conf_get(const char *path, const char *key, char *out, size_t n) {
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    char line[128];
+    size_t kl = strlen(key);
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (!strncmp(line, key, kl) && line[kl] == '=') {
+            snprintf(out, n, "%s", line + kl + 1);
+            fclose(f);
+            return 1;
+        }
+    }
+    fclose(f);
+    return 0;
+}
+
 static void api_modules(int fd, const char *q) {
     if (strstr(q, "go2rtc=off")) {
         conf_set(MODCONF, "go2rtc", "0");
@@ -428,11 +448,49 @@ static void api_modules(int fd, const char *q) {
             : "{\"ok\":0,\"msg\":\"go2rtc binary missing (go2rtc.xz?)\"}");
         return;
     }
-    int g = pid_of("go2rtc"), r = pid_of("rtp2pipe");
-    char j[160];
+    /* ---- AI 功能开关（easymd/iva/motion/kg）----
+     * on/off -> 写 modules.conf -> 后台 swapp_ctl.sh restart：
+     * 杀 h264out+swapp -> prep /tmp/libpatch（按需打补丁库）->
+     * 起 swapp_patched（喂狗接管）-> IQ settle 35s -> 重建 h264out。
+     * 立即应答，前端轮询 /api/modules 的 swapp_pid 观察恢复。 */
+    static const char *feats[] = { "easymd", "iva", "motion", "kg" };
+    for (unsigned i = 0; i < sizeof feats / sizeof feats[0]; i++) {
+        char pat[24];
+        snprintf(pat, sizeof pat, "%s=off", feats[i]);
+        if (strstr(q, pat)) {
+            conf_set(MODCONF, feats[i], "0");
+            run("sh /data/www/swapp_ctl.sh restart >/tmp/swapp_ctl.log 2>&1 &");
+            char msg[128];
+            snprintf(msg, sizeof msg,
+                "{\"ok\":1,\"msg\":\"%s disabled: swapp restarting (~40s), persisted\"}",
+                feats[i]);
+            send_json(fd, msg);
+            return;
+        }
+        snprintf(pat, sizeof pat, "%s=on", feats[i]);
+        if (strstr(q, pat)) {
+            conf_set(MODCONF, feats[i], "1");
+            run("sh /data/www/swapp_ctl.sh restart >/tmp/swapp_ctl.log 2>&1 &");
+            char msg[128];
+            snprintf(msg, sizeof msg,
+                "{\"ok\":1,\"msg\":\"%s enabled: swapp restarting (~40s), persisted\"}",
+                feats[i]);
+            send_json(fd, msg);
+            return;
+        }
+    }
+    /* ---- 状态查询 ---- */
+    int g = pid_of("go2rtc"), r = pid_of("rtp2pipe"), s = pid_of("swapp_patched");
+    char val[8], md[4][8], j[400];
+    for (unsigned i = 0; i < 4; i++) {
+        int got = conf_get(MODCONF, feats[i], val, sizeof val);
+        snprintf(md[i], sizeof md[i], "%s", (got && !strcmp(val, "0")) ? "off" : "on");
+    }
     snprintf(j, sizeof j,
-        "{\"ok\":1,\"go2rtc\":\"%s\",\"go2rtc_pid\":%d,\"rtp2pipe_pid\":%d}",
-        g > 1 ? "on" : "off", g > 1 ? g : 0, r > 1 ? r : 0);
+        "{\"ok\":1,\"go2rtc\":\"%s\",\"go2rtc_pid\":%d,\"rtp2pipe_pid\":%d,"
+        "\"swapp_pid\":%d,\"easymd\":\"%s\",\"iva\":\"%s\",\"motion\":\"%s\",\"kg\":\"%s\"}",
+        g > 1 ? "on" : "off", g > 1 ? g : 0, r > 1 ? r : 0,
+        s > 1 ? s : 0, md[0], md[1], md[2], md[3]);
     send_json(fd, j);
 }
 

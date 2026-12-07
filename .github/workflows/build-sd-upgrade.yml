@@ -102,6 +102,12 @@ jobs:
             echo "NOTE: shipping freshly-built webd + h264out_v4"
           fi
 
+      - name: Verify AI feature-switch patch sites (patch_libs.py)
+        run: |
+          # swapp_ctl.sh 的 dd runtime patch 与此脚本共用偏移/字节；
+          # 基线库若随 vendor 更新漂移，这里第一时间 FATAL。
+          python3 tools/patch_libs.py
+
       - name: Rebuild hook image v2 from factory source
         run: bash upgrade/build_hook_image.sh
 
@@ -129,9 +135,10 @@ jobs:
           test -f "$P/system_b.img"                # U-Boot fatload 必须在 FAT 根
           test -f "$P/s4602_upgrade/VERSION"
           test -f "$P/s4602_upgrade/MANIFEST.sizes"
-          test "$(ls "$P/s4602_upgrade/base" | wc -l)" -eq 10
+          test "$(ls "$P/s4602_upgrade/base" | wc -l)" -eq 11
           test "$(ls "$P/s4602_upgrade/optional" | wc -l)" -eq 6
           bash -n "$P/s4602_upgrade/base/bootfix.sh"
+          sh -n "$P/s4602_upgrade/base/swapp_ctl.sh"
           echo "package layout OK"
 
       - name: Record checksums

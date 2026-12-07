@@ -26,9 +26,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "upgrade" / "s4602_upgrade"
 OUT = ROOT / "out" / "s4602_sd_upgrade"
 
-BASE = ["bootfix.sh", "webd", "index.html", "h264out_v4", "stream.conf",
-        "rtlib.tar.gz", "swapp_patched.xz", "np_resetpasswd.sh", "shadow.md5",
-        "modules.conf"]
+BASE = ["bootfix.sh", "swapp_ctl.sh", "webd", "index.html", "h264out_v4",
+        "stream.conf", "rtlib.tar.gz", "swapp_patched.xz", "np_resetpasswd.sh",
+        "shadow.md5", "modules.conf"]
 OPTIONAL = ["go2rtc.xz", "go2rtc.yaml", "rtp2pipe", "tun.ko",
             "easytier-mini", "easytier_ltecar.toml"]
 
