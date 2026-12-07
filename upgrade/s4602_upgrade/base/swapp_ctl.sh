@@ -104,8 +104,10 @@ start_h264out() {
   echo "h264out restarted (conf: ${w:-1280}x${h:-720} ${codec:-h264})"
 }
 
-kill_proc() {  # kill_proc <grep-pattern>
-  for P in $(ps w | grep "$1" | grep -v grep | awk '{print $1}'); do
+kill_proc() {  # kill_proc <grep-pattern>  排除自身 PID（2026-12-07 教训：
+  #             restart 用 '[s]wapp' 模式时把 "sh /data/www/swapp_ctl.sh restart"
+  #             也杀了 -> prep/start 不执行 -> 无人喂狗 -> ~3min 后看门狗复位）
+  for P in $(ps w | grep "$1" | grep -v grep | awk -v me="$$" '$1 != me {print $1}'); do
     kill -9 "$P" 2>/dev/null
   done
 }
@@ -120,8 +122,9 @@ case "$1" in
     ;;
   restart)
     # webd 开关切换路径：先杀 h264out（它持有旧 ISP 会话），再杀 swapp
+    # 精确匹配 /tmp/swapp_patched，勿用 '[s]wapp'（会自杀，见 kill_proc 注释）
     kill_proc '[h]264out'
-    kill_proc '[s]wapp'
+    kill_proc '/tmp/swapp_patched'
     sleep 1
     prep
     start_swapp

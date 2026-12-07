@@ -31,8 +31,28 @@ for d in /tmp/udisk0 /mnt/mmcblk1 /tmp/sdup; do
 done
 if [ -z "$UPD" ]; then
   mkdir -p /tmp/sdup
-  mount -t vfat /dev/mmcblk1p1 /tmp/sdup 2>/dev/null
+  # p1 分区卡 + 无分区表 superfloppy（2026-12-07 实测 Windows FAT32 可能整卡无 p1）
+  mount -t vfat /dev/mmcblk1p1 /tmp/sdup 2>/dev/null || \
+  mount -t vfat /dev/mmcblk1 /tmp/sdup 2>/dev/null
   [ -f /tmp/sdup/s4602_upgrade/VERSION ] && UPD=/tmp/sdup/s4602_upgrade
+fi
+if [ -z "$UPD" ]; then
+  # vendor 自动挂载（/tmp/udisk0）可能晚于本脚本：后台等待最多 120s，
+  # payload 出现且版本不同则重跑自身（stage-0 此时能看到 payload）
+  echo "SD sync: payload not visible yet, arming 120s late-sync watcher"
+  (
+    n=0
+    while [ $n -lt 24 ]; do
+      sleep 5; n=$((n+1))
+      for d in /tmp/udisk0 /mnt/mmcblk1 /tmp/sdup; do
+        [ -f "$d/s4602_upgrade/VERSION" ] || continue
+        SV=$(cat "$d/s4602_upgrade/VERSION" 2>/dev/null)
+        IN=$(cat /data/www/.upgrade_version 2>/dev/null)
+        [ "$SV" != "$IN" ] && exec /bin/sh /data/www/bootfix.sh
+        exit 0
+      done
+    done
+  ) &
 fi
 if [ -n "$UPD" ]; then
   SDV=$(cat "$UPD/VERSION" 2>/dev/null)
@@ -80,6 +100,15 @@ if [ -n "$UPD" ]; then
       echo "$SDV" > /data/www/.upgrade_version
       sync
       echo "SD sync: version $SDV installed"
+      # 晚同步场景（watcher 重跑）：webd 可能已用旧 inode 在跑 -> 重启用新二进制
+      if ps w | grep '[w]ebd' >/dev/null 2>&1; then
+        for P in $(ps w | grep '[w]ebd' | grep -v grep | awk '{print $1}'); do
+          kill "$P" 2>/dev/null
+        done
+        sleep 1
+        /data/www/webd >/tmp/webd.log 2>&1 &
+        echo "SD sync: webd restarted (was already running)"
+      fi
       [ "$REPLACED" = "1" ] && exec /bin/sh /data/www/bootfix.sh
     else
       echo "SD sync: ABORTED (size gate failed), keeping installed $INS"
