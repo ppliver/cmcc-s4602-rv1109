@@ -29,9 +29,17 @@ import struct
 import sys
 
 SRC = {
-    'libmd_share.so':  'out/factory_rootfs/system/lib/libmd_share.so',
-    'librockiva.so':   'out/factory_rootfs/system/lib/algorithms/librockiva.so',
-    'librkaiq.so':     'out/factory_rootfs/system/lib/librkaiq.so',
+    'libmd_share.so':  'upgrade/factory_libs/libmd_share.so',
+    'librockiva.so':   'upgrade/factory_libs/librockiva.so',
+    'librkaiq.so':     'upgrade/factory_libs/librkaiq.so',
+}
+
+# 基线库 md5 门控：vendor 库随固件更新漂移时第一时间 FATAL
+# （swapp_ctl.sh 的 dd 偏移依赖这些确切版本）
+EXPECTED_MD5 = {
+    'libmd_share.so':  'e821a021884f2c0f5bd189c5f8b5f0d7',
+    'librockiva.so':   '1e3c92c6aaf59965c68acb41b9bcd0ce',
+    'librkaiq.so':     '36c566d0e4e794048eb7b34013fe55fa',
 }
 
 NOP      = 0xE1A00000  # mov r0, r0
@@ -67,7 +75,13 @@ def main():
     for lib, plist in PATCHES.items():
         src = SRC[lib]
         data = bytearray(open(src, 'rb').read())
-        print('== %s (%d bytes) ==' % (lib, len(data)))
+        md5 = hashlib.md5(bytes(data)).hexdigest()
+        print('== %s (%d bytes, md5 %s) ==' % (lib, len(data), md5))
+        if md5 != EXPECTED_MD5.get(lib):
+            print('  FATAL: baseline md5 drift (expected %s)'
+                  % EXPECTED_MD5.get(lib))
+            fails += 1
+            continue
         for off, _exp, repl, desc in plist:
             exp = EXPECT_PROLOGUE.get((lib, off))
             cur = struct.unpack_from('<I', data, off)[0]

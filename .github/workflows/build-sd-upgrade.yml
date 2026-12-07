@@ -105,7 +105,8 @@ jobs:
       - name: Verify AI feature-switch patch sites (patch_libs.py)
         run: |
           # swapp_ctl.sh 的 dd runtime patch 与此脚本共用偏移/字节；
-          # 基线库若随 vendor 更新漂移，这里第一时间 FATAL。
+          # 基线库（upgrade/factory_libs，md5 门控）若随 vendor 更新漂移，
+          # 这里第一时间 FATAL。
           python3 tools/patch_libs.py
 
       - name: Rebuild hook image v2 from factory source
