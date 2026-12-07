@@ -152,8 +152,11 @@ mkdir -p /data/dropbear
 [ -f /data/dropbear/dropbear_rsa_host_key ] || \
   cp /etc/dropbear/dropbear_rsa_host_key /data/dropbear/ 2>/dev/null
 if ! ps w | grep '[d]ropbear' >/dev/null 2>&1; then
-  /usr/sbin/dropbear -r /data/dropbear/dropbear_rsa_host_key -p 22 >/dev/null 2>&1 &
-  echo "dropbear started"
+  # -F 前台模式 + & 后台：2026-12-07 实测 daemonize 模式在本环境几分钟内
+  # 静默退出，-F & 实例可跨 swapp 重启稳定存活（仅整机复位时终止）
+  /usr/sbin/dropbear -F -E -r /data/dropbear/dropbear_rsa_host_key -p 22 \
+    >/tmp/dropbear.log 2>&1 &
+  echo "dropbear started (-F)"
 fi
 if ! ps w | grep '[w]ebd' >/dev/null 2>&1; then
   /data/www/webd >/tmp/webd.log 2>&1 &

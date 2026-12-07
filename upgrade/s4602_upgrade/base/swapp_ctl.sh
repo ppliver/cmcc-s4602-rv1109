@@ -121,17 +121,16 @@ case "$1" in
     start_swapp
     ;;
   restart)
-    # webd 开关切换路径：先杀 h264out（它持有旧 ISP 会话），再杀 swapp
-    # 精确匹配 /tmp/swapp_patched，勿用 '[s]wapp'（会自杀，见 kill_proc 注释）
-    kill_proc '[h]264out'
-    kill_proc '/tmp/swapp_patched'
-    sleep 1
+    # 2026-12-07 实测终审：本平台 /dev/watchdog 为 nowayout + 死锁语义 ——
+    # swapp（唯一喂狗者，fd5 持 /dev/watchdog）被杀后内核 EBUSY 永锁，
+    # 任何进程都无法再 open（magic-close 'V' 无效），唯一出路是受控重启。
+    # 因此 restart = 持久化配置（webd 已写）+ prep + 受控 reboot，
+    # bootfix 开机路径重新打补丁库并拉起 swapp（已多次实测）。
     prep
-    start_swapp
-    # IQ settle（与 bootfix 一致 30s+5s），然后重建 h264out
-    sleep 35
-    start_h264out
-    echo "restart done"
+    sync
+    echo "restart -> controlled reboot (nowayout watchdog: live swap impossible)"
+    sleep 2
+    /sbin/reboot
     ;;
   *)
     echo "usage: swapp_ctl.sh prep|start|restart"
