@@ -3,7 +3,7 @@
 
 用法: python tools/ssh_push.py <local_path> <remote_path>
 """
-import sys, os, paramiko
+import sys, os, time, paramiko
 
 HOST, PORT, USER, PASS = "192.168.6.214", 22, "root", "admin888"
 
@@ -16,8 +16,28 @@ def push(local, remote):
               timeout=15, look_for_keys=False, allow_agent=False)
     try:
         cmd = "cat > %s" % remote
-        stdin, stdout, stderr = c.exec_command(cmd, timeout=120)
-        stdin.write(data)
+        stdin, stdout, stderr = c.exec_command(cmd, timeout=300)
+        # 2026-11-20 (2): the exec channel needs to be fully established
+        # before the first write or Firefly dropbear closes the socket.
+        time.sleep(0.5)
+        # 2026-11-20: Firefly dropbear closes the channel on a single huge
+        # stdin write (window not drained). Write in 32 KiB chunks instead,
+        # and drain the channel window explicitly before each write.
+        import time as _t
+        CH = 65536
+        ch = stdin.channel
+        off = 0
+        while off < len(data):
+            # wait until the channel window has room, then send one chunk
+            try:
+                while ch.transport.packets_needed() > 0:
+                    _t.sleep(0.02)
+            except Exception:
+                pass
+            stdin.write(data[off:off + CH])
+            stdin.flush()
+            off += CH
+            _t.sleep(0.15)
         stdin.flush()
         stdin.channel.shutdown_write()
         err = stderr.read().decode("utf-8", "replace")

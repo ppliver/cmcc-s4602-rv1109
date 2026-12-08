@@ -32,15 +32,14 @@ easymd=1; iva=1; motion=1; kg=1
 # swapp pushFrameproc 线程转为内核态空转 ~18%（utime≈0/stime 爆炸）——比 iva
 # 管线本身（~7%）还贵，iva=off 是净负收益。真库 PushFrame 正常入队阻塞时
 # pushFrameproc 彻底消失。iva 强制为 1。
+# kg v2 补丁（2026-12-08 攻坚）：旧锁定的 649380 是打错函数（get_mirror_flip 中段）。
+# 新弹点 notify_yg_cmd/notify_yg2_cmd 入口 ret0（生产端提交+握手整体跳过），实验性解锁。
+# 若再次段错误/复位循环 → 恢复此锁。
 if [ "$kg" = "0" ]; then
-  echo "kg=0 REJECTED (patch unstable, see bootfix.log 2026-12-08); forcing kg=1"
-  kg=1
-  sed -i 's/^kg=0/kg=1/' $CONF 2>/dev/null
+  echo "kg=0 v2 enabled (notify_yg ret0 x2)"
 fi
 if [ "$iva" = "0" ]; then
-  echo "iva=0 REJECTED (PushFrame ret0 breaks backpressure, pushFrameproc spins +18%); forcing iva=1"
-  iva=1
-  sed -i 's/^iva=0/iva=1/' $CONF 2>/dev/null
+  echo "iva=0 v2 enabled (adapter push+log NOP)"
 fi
 # easymd 补丁锁定（2026-12-08 实测）：move_detection_async_send ret0 同样破坏
 # 队列背压——easymd=0 + motion=0 时 swapp 两个未命名线程各空转 ~58%（总 +115%）、
@@ -72,15 +71,33 @@ prep() {
     echo "libpatch: libmd_share patched (easymd off)"
   fi
   if [ "$iva" = "0" ]; then
-    # B: ROCKIVA_PushFrame @0x108bc(67772) -> ret 0
-    cp -L /system/lib/algorithms/librockiva.so /tmp/libpatch/librockiva.so 2>/dev/null && \
-    printf "$RET0" | dd of=/tmp/libpatch/librockiva.so bs=1 seek=67772 conv=notrunc 2>/dev/null
-    echo "libpatch: librockiva patched (iva off)"
+    # iva v2 (2026-12-08 攻坚)：旧法 ret0 librockiva PushFrame 破坏背压（pushFrameproc
+    # 内核态空转 +18%）已证伪。新法：libswrockchip_adapter.so 的 aiadp_image_analyze
+    # 内 bl ROCKIVA_PushFrame@0x39c0(14848) NOP——走 push 失败路径：adapter 自行释放帧
+    # （3720 调用点）+ 返回，无泄漏无死锁。同函数 bl sw_log@0x3aac(15020) NOP 防 25fps
+    # 日志刷盘。非 0 返回值语义与 PushFrame 失败一致，调用者按失败处理。
+    cp -L /system/lib/libswrockchip_adapter.so /tmp/libpatch/libswrockchip_adapter.so 2>/dev/null && \
+    { printf "$NOP" | dd of=/tmp/libpatch/libswrockchip_adapter.so bs=1 seek=14784 conv=notrunc 2>/dev/null
+      printf "$NOP" | dd of=/tmp/libpatch/libswrockchip_adapter.so bs=1 seek=15020 conv=notrunc 2>/dev/null
+      true; }
+    # swapp 以 ALG_PATH 绝对路径 dlopen（绕过 LD_LIBRARY_PATH/env），用 bind mount 盖写
+    if ! mount 2>/dev/null | grep -q 'on /system/lib/libswrockchip_adapter.so'; then
+      mount --bind /tmp/libpatch/libswrockchip_adapter.so /system/lib/libswrockchip_adapter.so 2>/dev/null \
+        && echo "bind mount: adapter redirected" || echo "WARN: adapter bind mount failed"
+    else
+      echo "bind mount: adapter already redirected"
+    fi
+    echo "libpatch: adapter patched (iva v2: push+log NOP)"
   fi
   if [ "$motion" = "0" ] || [ "$kg" = "0" ]; then
     cp -L /system/lib/librkaiq.so /tmp/libpatch/librkaiq.so 2>/dev/null && \
     { [ "$motion" = "0" ] && printf "$NOP" | dd of=/tmp/libpatch/librkaiq.so bs=1 seek=645352 conv=notrunc 2>/dev/null
-      [ "$kg" = "0" ] && printf "$RET0" | dd of=/tmp/libpatch/librkaiq.so bs=1 seek=649380 conv=notrunc 2>/dev/null
+      # kg v2 (2026-12-08)：notify_yg_cmd@0x9b710(636688) / notify_yg2_cmd@0x9b814(636948)
+      # 入口 ret0。旧点 649380 实为 SensorHw::get_mirror_flip 中段（打错函数，段错误根因）。
+      # notify_yg* 是 Isp20SpThread 向 kgThread SafeList 提交命令的生产端（push+cond_wait
+      # 握手），入口 ret0 = 调用者立即返回、无 push 无等待，无背压死锁。
+      [ "$kg" = "0" ] && printf "$RET0" | dd of=/tmp/libpatch/librkaiq.so bs=1 seek=636688 conv=notrunc 2>/dev/null
+      [ "$kg" = "0" ] && printf "$RET0" | dd of=/tmp/libpatch/librkaiq.so bs=1 seek=636948 conv=notrunc 2>/dev/null
       true; }
     echo "libpatch: librkaiq patched (motion=$motion kg=$kg)"
   fi
@@ -88,7 +105,7 @@ prep() {
   # motionDetect 13% 照跑）。所有需要的补丁库都存在才写 stamp，否则下次 prep 重试。
   NEED=""
   [ "$easymd" = "0" ] && NEED="$NEED /tmp/libpatch/libmd_share.so"
-  [ "$iva" = "0" ] && NEED="$NEED /tmp/libpatch/librockiva.so"
+  [ "$iva" = "0" ] && NEED="$NEED /tmp/libpatch/libswrockchip_adapter.so"
   { [ "$motion" = "0" ] || [ "$kg" = "0" ]; } && NEED="$NEED /tmp/libpatch/librkaiq.so"
   OK=1
   for f in $NEED; do [ -f "$f" ] || OK=0; done
@@ -115,9 +132,12 @@ start_swapp() {
     fi
   fi
   # rkaiq_runtime_dbg_en=0：显式关闭 IQ 调试 dump 通道（官方 env 机制）
+  # ALG_PATH=/tmp/libpatch/：swapp 以 ALG_PATH+绝对路径 dlopen libswrockchip_adapter.so
+  # （绕过 LD_LIBRARY_PATH），指向补丁目录让 iva v2 补丁生效
   RKFPS=25 \
   LIBRNNN_RUNTIME_PATH=/system/lib/librknn_runtime.so \
   rkaiq_runtime_dbg_en=0 \
+  ALG_PATH=/tmp/libpatch/ \
   LD_LIBRARY_PATH=/tmp/libpatch:/system/lib/algorithms:/system/lib:/system/lib \
   /tmp/swapp_patched > /tmp/swapp.log 2>&1 &
   echo "swapp_patched started (libpatch: easymd=$easymd iva=$iva motion=$motion kg=$kg)"

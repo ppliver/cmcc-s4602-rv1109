@@ -5,7 +5,22 @@
 """
 import sys, paramiko
 
-HOST, PORT, USER, PASS = "192.168.6.214", 22, "root", "admin888"
+HOST, PORT, USER = "192.168.6.214", 22, "root"
+PASSLIST = ("admin888", "s4602ab")  # vendor shadow.md5 优先，Firefly 裸系统备用
+
+
+def _connect():
+    last = None
+    for pw in PASSLIST:
+        try:
+            c = paramiko.SSHClient()
+            c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            c.connect(HOST, port=PORT, username=USER, password=pw,
+                      timeout=20, look_for_keys=False, allow_agent=False)
+            return c
+        except paramiko.AuthenticationException as e:
+            last = e
+    raise last
 
 
 def main():
@@ -13,10 +28,7 @@ def main():
     if not cmds:
         print("usage: ssh_run.py <cmd> [cmd...]")
         return 1
-    c = paramiko.SSHClient()
-    c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    c.connect(HOST, port=PORT, username=USER, password=PASS,
-              timeout=20, look_for_keys=False, allow_agent=False)
+    c = _connect()
     try:
         for cmd in cmds:
             print("$ " + cmd)

@@ -185,13 +185,18 @@ easytier=1
 cloud=1
 [ -f /data/www/modules.conf ] && . /data/www/modules.conf 2>/dev/null
 
-# ---- 1a) cloud off: drop default route (2026-12-08 streamer-only mode) ----
-# 云端 TCP 由 swapp/swnetservice 自持直连 36.213.184.74:50661（杀进程会被 vendor
-# respawn 且不影响连接），vendor 内核无 netfilter —— 唯一干净断法是删默认路由。
-# LAN 192.168.6.0/24 走链路路由不受影响：SSH/webd/UDP 图传全部正常。
+# ---- 1a) cloud off: block cloud control channel (2026-12-08 v2) ----
+# 旧法 route del default 会被 vendor 网络服务/easytier 加回（2026-12-08 实测云全
+# 程在线，平台经 GAT1400 下发 mic/motion/invasion 开关 → kg/iva 满载）。改用
+# host reject 精准封锁 GAT1400/HEMU 服务器，保留默认路由（easytier 对端需外网）。
+# vendor 内核无 netfilter，route reject 是唯一手段。
 if [ "$cloud" = "0" ]; then
-  route del default 2>/dev/null && echo "cloud off: default route dropped" \
-    || echo "cloud off: no default route (already dropped)"
+  # 36.213.184.74:50661 = HEMU/closeli 云（ini serverAddr）
+  # 36.150.175.117:1400 = GAT1400 视频结构化平台（para gat1400_address，AI 布防通道）
+  route add -host 36.213.184.74 reject 2>/dev/null \
+    && echo "cloud off: hemu server rejected" || echo "cloud off: reject exists"
+  route add -host 36.150.175.117 reject 2>/dev/null \
+    && echo "cloud off: gat1400 server rejected" || echo "cloud off: reject exists"
 fi
 
 # ---- 1b) easytier mesh VPN TUN mode ----
