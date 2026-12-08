@@ -1,2 +1,6 @@
 # 设备端 shell 脚本必须保持 LF：CRLF 会让 busybox sh 报错（bootfix.sh 直接部署到设备 /data/www）
 *.sh text eol=lf
+# modules.conf / VERSION 等设备端配置：busybox sh source 时 "iva=0\r" 比较永假，
+# 开关静默失效（2026-12-08 教训），全部强制 LF
+upgrade/s4602_upgrade/base/*.conf text eol=lf
+upgrade/s4602_upgrade/VERSION text eol=lf
