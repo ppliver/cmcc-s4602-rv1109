@@ -9,10 +9,6 @@ name: build-sd-upgrade
 on:
   workflow_dispatch:
     inputs:
-      use_rebuilt_rtp2pipe:
-        description: "Package freshly-compiled rtp2pipe (source tools/rtp2pipe.c) instead of the device-verified binary"
-        type: boolean
-        default: false
       use_rebuilt_bins:
         description: "Also package freshly-compiled webd + h264out_v4 (gcc-version drift, bytes differ from device-verified builds)"
         type: boolean
@@ -39,10 +35,11 @@ jobs:
           mksquashfs -version | head -1
           arm-linux-gnueabihf-gcc --version | head -1
 
-      - name: Rebuild binaries from source (rtp2pipe / webd / h264out_v4 / swapp_patched)
+      - name: Rebuild binaries from source (webd / h264out_v4 / swapp_patched)
         run: |
           mkdir -p out/rebuilt_bins
-          # rtp2pipe: static, no deps
+          # NOTE: rtp2pipe/go2rtc removed from the package (2026-12-08);
+          # tools/rtp2pipe.c kept for reference only, no longer built here.
           # TIME ABI: Ubuntu 24.04 (noble) switched its armhf port to 64-bit-time
           # by default -> plain compile links __ioctl_time64/__clock_gettime64,
           # which mangles v4l2 ioctl request codes -> VIDIOC_STREAMON EINVAL ->
@@ -53,9 +50,6 @@ jobs:
           # build server 192.168.219.177 - there the toolchain default (32-bit)
           # is correct and the flag perversely ENABLES time64.
           # The symbol gates below still verify every produced binary.
-          arm-linux-gnueabihf-gcc -O2 -std=gnu99 -w -static -s \
-            -D_TIME_BITS=32 -D_FILE_OFFSET_BITS=32 \
-            -o out/rebuilt_bins/rtp2pipe tools/rtp2pipe.c
           # webd: static, pure POSIX
           arm-linux-gnueabihf-gcc -O2 -std=gnu99 -w -static -s \
             -D_TIME_BITS=32 -D_FILE_OFFSET_BITS=32 \
@@ -65,7 +59,7 @@ jobs:
             -D_TIME_BITS=32 -D_FILE_OFFSET_BITS=32 \
             -o out/rebuilt_bins/h264out_v4 tools/h264out.c \
             -Ithird_party/mpp/inc-1.0.9 -ldl -lpthread -lm
-          for f in rtp2pipe webd h264out_v4; do
+          for f in webd h264out_v4; do
             F=$(file out/rebuilt_bins/$f); echo "$F"
             echo "$F" | grep -q "ELF 32-bit.*ARM" || { echo "FATAL: $f not ARM ELF"; exit 1; }
           done
@@ -90,17 +84,11 @@ jobs:
           md5sum out/rebuilt_bins/*
 
       - name: Optionally substitute rebuilt binaries into package source
-        if: ${{ inputs.use_rebuilt_rtp2pipe || inputs.use_rebuilt_bins }}
+        if: ${{ inputs.use_rebuilt_bins }}
         run: |
-          if [ "${{ inputs.use_rebuilt_rtp2pipe }}" = "true" ]; then
-            cp out/rebuilt_bins/rtp2pipe upgrade/s4602_upgrade/optional/rtp2pipe
-            echo "NOTE: shipping freshly-built rtp2pipe"
-          fi
-          if [ "${{ inputs.use_rebuilt_bins }}" = "true" ]; then
-            cp out/rebuilt_bins/webd upgrade/s4602_upgrade/base/webd
-            cp out/rebuilt_bins/h264out_v4 upgrade/s4602_upgrade/base/h264out_v4
-            echo "NOTE: shipping freshly-built webd + h264out_v4"
-          fi
+          cp out/rebuilt_bins/webd upgrade/s4602_upgrade/base/webd
+          cp out/rebuilt_bins/h264out_v4 upgrade/s4602_upgrade/base/h264out_v4
+          echo "NOTE: shipping freshly-built webd + h264out_v4"
 
       - name: Verify AI feature-switch patch sites (patch_libs.py)
         run: |
@@ -136,8 +124,8 @@ jobs:
           test -f "$P/system_b.img"                # U-Boot fatload 必须在 FAT 根
           test -f "$P/s4602_upgrade/VERSION"
           test -f "$P/s4602_upgrade/MANIFEST.sizes"
-          test "$(ls "$P/s4602_upgrade/base" | wc -l)" -eq 11
-          test "$(ls "$P/s4602_upgrade/optional" | wc -l)" -eq 6
+          test "$(ls "$P/s4602_upgrade/base" | wc -l)" -eq 12
+          test "$(ls "$P/s4602_upgrade/optional" | wc -l)" -eq 3
           bash -n "$P/s4602_upgrade/base/bootfix.sh"
           sh -n "$P/s4602_upgrade/base/swapp_ctl.sh"
           echo "package layout OK"
