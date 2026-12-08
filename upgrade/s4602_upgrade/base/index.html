@@ -115,13 +115,13 @@
       <span class="pill" id="cloud_pill">--</span>
       <button class="ghost" id="cloud_btn" onclick="toggleCloud()">--</button>
     </div>
-    <div class="hint">开关 = 增删默认路由。云端流走 swapp（2560×1440 档，gat1400 上报），与本页控制的内网 UDP 流相互独立。</div>
+    <div class="hint">开关 = 封锁/放行云服务器（host reject：36.213.184.74 云连接 + 36.150.175.117 GAT1400 上报），默认路由保留（easytier 需要外网）。写入 modules.conf 持久化，重启保持。云端流走 swapp（2560×1440 档），与本页控制的内网 UDP 流相互独立。</div>
   </div>
 
   <div class="card">
     <h2>云端流参数（para 只读）</h2>
     <div class="kv" id="para_kv"><span class="k">--</span><span class="v">--</span></div>
-    <div class="hint">来源 /data/.swdb/para。修改云端流档位需重启 swapp，暂不在此页开放。</div>
+    <div class="hint">来源 /data/.swdb/para（vendor 参数库，本页只读展示）。main_stream_* 是云端流的档位（1440p@25），与上方内网推流参数相互独立、互不影响。</div>
   </div>
 
   <div class="card">
@@ -142,7 +142,7 @@
       <span class="k">NR增益线程<span style="color:var(--dim);font-size:12px">(锁定:补丁崩溃)</span></span><span class="pill" id="pill_kg">--</span>
       <button class="ghost" id="btn_kg" onclick="toggleFeat('kg')">--</button>
     </div>
-    <div class="hint">移动侦测/人形检测为云端智能识别功能；运动估计与 NR 增益线程服务于 3D 降噪画质。<b>关闭可降低 CPU</b>（合计约 40~65%），设置持久化、重启保持。切换需重启 swapp（约 40 秒，期间预览与推流短暂中断）。运动估计/NR 增益关闭后弱光下噪点可能增多，可随时开回。</div>
+    <div class="hint">运动估计(3DNR)关闭省约 2% CPU（弱光噪点略增，可随时开回）；人形检测(iva)关闭省约 12% CPU（v2 补丁已验证稳定）。<b>NR增益线程(kg)与移动侦测(easymd)锁定：补丁实验证实关闭会导致断图传/复位循环，禁止关闭</b>。设置持久化、重启保持；切换需重启 swapp（约 40 秒，推流短暂中断）。</div>
   </div>
 
   <div class="toast" id="toast"></div>
@@ -162,7 +162,7 @@ async function refresh(){
     $("st_lat").textContent = d.lat || "--";
     $("st_conf").textContent = (d.conf||"").replace(/\n/g," ");
     const cloudOn = d.cloud === "on";
-    $("cloud_pill").textContent = cloudOn ? "云端已连接" : "云端已断开";
+    $("cloud_pill").textContent = cloudOn ? "云链路已恢复" : "云链路已封锁";
     $("cloud_pill").className = "pill " + (cloudOn ? "on" : "off");
     $("cloud_btn").textContent = cloudOn ? "断开云链路" : "恢复云链路";
     $("cloud_btn").dataset.on = cloudOn ? "1" : "0";
@@ -226,7 +226,7 @@ async function stopStream(){
 }
 async function toggleCloud(){
   const on = $("cloud_btn").dataset.on === "1" ? 0 : 1;
-  if(!confirm(on ? "恢复云链路（加默认路由）？" : "断开云链路（删默认路由）？")) return;
+  if(!confirm(on ? "恢复云链路（删除 reject 封锁路由，写回 cloud=1）？" : "断开云链路（封锁两台云服务器，写回 cloud=0，重启保持）？")) return;
   try{ const d = await (await fetch("/api/cloud?on="+on)).json(); toast(d.msg); }catch(e){ toast("请求失败"); }
   setTimeout(refresh, 1500);
 }

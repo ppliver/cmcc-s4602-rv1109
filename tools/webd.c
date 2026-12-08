@@ -207,7 +207,9 @@ static void api_status(int fd) {
     char conf[256] = "";
     lastline("grep -a '\\[stat\\]' " LOG " 2>/dev/null | tail -1", stat, sizeof stat);
     lastline("grep -a '\\[lat\\]' " LOG " 2>/dev/null | tail -1", lat, sizeof lat);
-    lastline("route -n | grep '^0.0.0.0'", route, sizeof route);
+    /* 云开关状态 = reject 路由存在与否（36.213.184.74 被封锁 = off）。
+     * 不能查默认路由：cloud=0 模式下默认路由保留（easytier 需要），查它恒报 on。 */
+    lastline("route -n | grep '^36.213.184.74'", route, sizeof route);
     /* para 只取关键字段 */
     lastline("grep -aE 'main_stream_size|main_bitrate|main_stream_fps|main_stream_gop|sub_stream_fps' /data/.swdb/para 2>/dev/null | tr '\\n' ';' ", para, sizeof para);
     readfile(CONF, conf, sizeof conf);
@@ -234,7 +236,7 @@ static void api_status(int fd) {
         "\"stat\":\"%s\",\"lat\":\"%s\","
         "\"para\":\"%s\",\"conf\":\"%s\"}",
         pid, ip, up,
-        route[0] ? "on" : "off",
+        route[0] ? "off" : "on",
         stat, lat, para, confj);
     send_json(fd, j);
     free(j);
@@ -322,12 +324,18 @@ static void api_exec(int fd, const char *q) {
 
 /* ---------- /api/cloud ---------- */
 static void api_cloud(int fd, const char *q) {
-    if (strstr(q, "on=1")) {
-        run("route add default gw " GW " 2>/dev/null");
-        send_json(fd, "{\"ok\":1,\"msg\":\"cloud route added\"}");
-    } else if (strstr(q, "on=0")) {
-        run("route del default 2>/dev/null");
-        send_json(fd, "{\"ok\":1,\"msg\":\"cloud route removed\"}");
+    /* 云封锁策略（2026-12-08 终版）= host reject 双服务器：
+     * 36.213.184.74 (HEMU/closeli, ini serverAddr) + 36.150.175.117 (GAT1400, para gat1400_address)。
+     * 不删默认路由——easytier 对端需要外网，且网络服务会把删掉的默认路由自动加回（删了白删）。
+     * 持久化写 modules.conf 的 cloud=0|1，bootfix 开机按此重建/不建 reject 路由。 */
+    if (strstr(q, "on=0")) {
+        run("sed -i 's/^cloud=.*/cloud=0/' /data/www/modules.conf 2>/dev/null");
+        run("route add -host 36.213.184.74 reject 2>/dev/null; route add -host 36.150.175.117 reject 2>/dev/null");
+        send_json(fd, "{\"ok\":1,\"msg\":\"cloud blocked (host reject x2, persisted)\"}");
+    } else if (strstr(q, "on=1")) {
+        run("sed -i 's/^cloud=.*/cloud=1/' /data/www/modules.conf 2>/dev/null");
+        run("route del -host 36.213.184.74 reject 2>/dev/null; route del -host 36.150.175.117 reject 2>/dev/null; route add default gw " GW " 2>/dev/null");
+        send_json(fd, "{\"ok\":1,\"msg\":\"cloud restored (reject routes removed)\"}");
     } else {
         send_err(fd, "need on=0|1");
     }
