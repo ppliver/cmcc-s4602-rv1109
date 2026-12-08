@@ -238,6 +238,18 @@ else
   echo "easytier disabled by modules.conf"
 fi
 
+# ---- crash fail-safe (2026-12-08): patched swapp must survive 30s, else
+# revert ALL AI switches to on — any bad patch combo becomes a one-time
+# bad boot instead of a 13.5s watchdog reboot loop ----
+(sleep 30
+  if ! ps w | grep '[s]wapp_patched' >/dev/null 2>&1; then
+    for k in easymd iva motion kg; do
+      sed -i "s/^$k=0/$k=1/" /data/www/modules.conf 2>/dev/null
+    done
+    sync
+    echo "$(date) FAILSAFE: patched swapp died <30s, AI switches reverted all-on" >> /data/www/bootfix.log
+  fi) &
+
 # ---- 2) rebuild /tmp runtime assets (lost on power-off, tmpfs) ----
 if [ ! -x /tmp/rtlib/rtlib/ld-linux-armhf.so.3 ]; then
   mkdir -p /tmp/rtlib && tar xzf /data/www/rtlib.tar.gz -C /tmp/rtlib 2>/dev/null

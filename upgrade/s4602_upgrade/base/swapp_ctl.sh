@@ -25,6 +25,15 @@ CONF=/data/www/modules.conf
 easymd=1; iva=1; motion=1; kg=1
 [ -f $CONF ] && . $CONF 2>/dev/null
 
+# kg 补丁锁定（2026-12-07/08 两次串口实锤）：kg=0 时 xc:kgThread 在 ~6s 段错误
+# （do_translation_fault oops）→ 无人喂狗 → 13.5s 复位循环。ret0 语义不安全，
+# 壳函数仅 ldr+bl 无安全 NOP 点，深挖 kg_proc_loop 体内前 kg 强制为 1。
+if [ "$kg" = "0" ]; then
+  echo "kg=0 REJECTED (patch unstable, see bootfix.log 2026-12-08); forcing kg=1"
+  kg=1
+  sed -i 's/^kg=0/kg=1/' $CONF 2>/dev/null
+fi
+
 # ---- 补丁字节（ARM 指令，八进制转义，busybox printf 实测支持）----
 # RET0 = mov r0,#0; bx lr  = e3a00000 e12fff1e
 # NOP  = mov r0,r0         = e1a00000
