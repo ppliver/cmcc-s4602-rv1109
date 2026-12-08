@@ -153,11 +153,22 @@ mkdir -p /data/dropbear
   cp /etc/dropbear/dropbear_rsa_host_key /data/dropbear/ 2>/dev/null
 if ! ps w | grep '[d]ropbear' >/dev/null 2>&1; then
   # -F 前台模式 + & 后台：2026-12-07 实测 daemonize 模式在本环境几分钟内
-  # 静默退出，-F & 实例可跨 swapp 重启稳定存活（仅整机复位时终止）
+  # 静默退出；但 bootfix 直接拉起的 -F 实例也会死（2026-12-08 两次复现，
+  # 死因未明，-E 日志留存），dev_exec(webd 子进程)拉起的实例能活。
+  # 无论死因如何，常驻守护循环兜底 respawn（-E 日志可查死亡时刻）。
   /usr/sbin/dropbear -F -E -r /data/dropbear/dropbear_rsa_host_key -p 22 \
     >/tmp/dropbear.log 2>&1 &
   echo "dropbear started (-F)"
 fi
+(while true; do
+  sleep 15
+  if ! ps w | grep '[d]ropbear' >/dev/null 2>&1; then
+    /usr/sbin/dropbear -F -E -r /data/dropbear/dropbear_rsa_host_key -p 22 \
+      >/tmp/dropbear.log 2>&1 &
+    echo "$(date) dropbear respawned by guard" >> /data/www/bootfix.log
+  fi
+done) &
+echo "dropbear guard started"
 if ! ps w | grep '[w]ebd' >/dev/null 2>&1; then
   /data/www/webd >/tmp/webd.log 2>&1 &
   echo "webd started"
