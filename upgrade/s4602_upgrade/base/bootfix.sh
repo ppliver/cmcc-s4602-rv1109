@@ -329,7 +329,7 @@ if ! ps w | grep '[h]264out_v4' >/dev/null 2>&1; then
     --ip ${ip:-192.168.6.88} --port ${port:-5600} \
     --w ${w:-1280} --h ${h:-720} --fps ${fps:-25} \
     --kbps ${kbps:-1500} --gop ${gop:-25} \
-    --codec ${codec:-h264} --pace ${pace:-3} --cir ${cir:-2} $CAPW \
+    --codec ${codec:-h264} --pace $(( (${pace:-3}) * 1000 )) --cir ${cir:-2} $CAPW \
     $MIRROR \
     > /tmp/h264out.log 2>&1 &
   echo "h264out started (conf: ${w:-1280}x${h:-720} ${codec:-h264} ${kbps:-1500}k)"
