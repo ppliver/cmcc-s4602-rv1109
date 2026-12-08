@@ -28,7 +28,7 @@ OUT = ROOT / "out" / "s4602_sd_upgrade"
 
 BASE = ["bootfix.sh", "swapp_ctl.sh", "webd", "index.html", "h264out_v4",
         "stream.conf", "restart_h264out.sh", "rtlib.tar.gz", "swapp_patched.xz",
-        "np_resetpasswd.sh", "shadow.md5", "modules.conf"]
+        "np_resetpasswd.sh", "shadow.md5", "modules.conf", "profile_notmout"]
 OPTIONAL = ["tun.ko", "easytier-mini", "easytier_ltecar.toml"]
 
 

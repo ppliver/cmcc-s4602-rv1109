@@ -124,7 +124,7 @@ jobs:
           test -f "$P/system_b.img"                # U-Boot fatload 必须在 FAT 根
           test -f "$P/s4602_upgrade/VERSION"
           test -f "$P/s4602_upgrade/MANIFEST.sizes"
-          test "$(ls "$P/s4602_upgrade/base" | wc -l)" -eq 12
+          test "$(ls "$P/s4602_upgrade/base" | wc -l)" -eq 13
           test "$(ls "$P/s4602_upgrade/optional" | wc -l)" -eq 3
           bash -n "$P/s4602_upgrade/base/bootfix.sh"
           sh -n "$P/s4602_upgrade/base/swapp_ctl.sh"

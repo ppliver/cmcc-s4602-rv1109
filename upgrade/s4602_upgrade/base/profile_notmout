@@ -1,0 +1,17 @@
+export PATH="/bin:/sbin:/usr/bin:/usr/sbin:/system/bin"
+export LD_LIBRARY_PATH="/lib:/usr/lib:/system/lib"
+export ROCKX_DATA_PATH="/system/resource/model"
+export PS1='\u@\h:\w\$ '
+ldconfig -C /tmp/.ld.so.cache
+CRE="[K"
+NORMAL="[0;39m"
+RED="[1;31m"
+GREEN="[1;32m"
+YELLOW="[1;33m"
+BLUE="[1;34m"
+MAGENTA="[1;35m"
+CYAN="[1;36m"
+WHITE="[1;37m"
+umask 077
+/etc/login.sh
+echo "Welcome ..."

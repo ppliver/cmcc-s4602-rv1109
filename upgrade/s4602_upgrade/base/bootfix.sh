@@ -169,6 +169,23 @@ fi
   fi
 done) &
 echo "dropbear guard started"
+# ---- SSH 5min idle kick: vendor /etc/profile 的 export TMOUT=300 会让交互 ----
+# ---- shell 空闲 300s 自杀（dropbear 日志表现为整 5 分零几秒 Exited normally）----
+# ---- squashfs 只读，用去 TMOUT 副本 bind-mount 覆盖（2026-12-08 实锤）------
+# ---- 注意：设备 busybox sed 对 /etc/profile 输出 0 字节，必须用 cat|grep ----
+if [ -f /data/www/profile_notmout ]; then
+  if grep -q TMOUT /etc/profile 2>/dev/null; then
+    mount --bind /data/www/profile_notmout /etc/profile 2>/dev/null && \
+      echo "TMOUT override bind-mounted (5min idle kick removed)"
+  else
+    echo "TMOUT override already active"
+  fi
+else
+  cat /etc/profile | grep -v TMOUT > /data/www/profile_notmout 2>/dev/null
+  grep -q TMOUT /etc/profile 2>/dev/null && \
+    mount --bind /data/www/profile_notmout /etc/profile 2>/dev/null && \
+    echo "TMOUT override created + bind-mounted"
+fi
 if ! ps w | grep '[w]ebd' >/dev/null 2>&1; then
   /data/www/webd >/tmp/webd.log 2>&1 &
   echo "webd started"
