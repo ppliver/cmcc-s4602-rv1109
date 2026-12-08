@@ -214,6 +214,8 @@ if [ "$easytier" = "1" ]; then
       else
         echo "tun.ko insmod FAILED (flag set, skip next boots)"
       fi
+    elif [ -f /data/www/.tun_insmod_failed ]; then
+      echo "tun.ko skipped: stale .tun_insmod_failed flag (rm it if tun is actually loadable)"
     fi
   fi
   mount -t ubifs /dev/ubi13_0 /tmp/bk 2>/dev/null
