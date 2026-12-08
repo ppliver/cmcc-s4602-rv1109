@@ -28,10 +28,19 @@ easymd=1; iva=1; motion=1; kg=1
 # kg 补丁锁定（2026-12-07/08 两次串口实锤）：kg=0 时 xc:kgThread 在 ~6s 段错误
 # （do_translation_fault oops）→ 无人喂狗 → 13.5s 复位循环。ret0 语义不安全，
 # 壳函数仅 ldr+bl 无安全 NOP 点，深挖 kg_proc_loop 体内前 kg 强制为 1。
+# iva 补丁锁定（2026-12-08 决定性实验）：ROCKIVA_PushFrame ret0 破坏帧队列背压，
+# swapp pushFrameproc 线程转为内核态空转 ~18%（utime≈0/stime 爆炸）——比 iva
+# 管线本身（~7%）还贵，iva=off 是净负收益。真库 PushFrame 正常入队阻塞时
+# pushFrameproc 彻底消失。iva 强制为 1。
 if [ "$kg" = "0" ]; then
   echo "kg=0 REJECTED (patch unstable, see bootfix.log 2026-12-08); forcing kg=1"
   kg=1
   sed -i 's/^kg=0/kg=1/' $CONF 2>/dev/null
+fi
+if [ "$iva" = "0" ]; then
+  echo "iva=0 REJECTED (PushFrame ret0 breaks backpressure, pushFrameproc spins +18%); forcing iva=1"
+  iva=1
+  sed -i 's/^iva=0/iva=1/' $CONF 2>/dev/null
 fi
 
 # ---- 补丁字节（ARM 指令，八进制转义，busybox printf 实测支持）----
