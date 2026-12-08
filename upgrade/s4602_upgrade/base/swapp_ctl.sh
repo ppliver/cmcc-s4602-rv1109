@@ -57,7 +57,19 @@ prep() {
       true; }
     echo "libpatch: librkaiq patched (motion=$motion kg=$kg)"
   fi
-  echo "$STAMP" > /tmp/libpatch/.stamp
+  # 2026-12-08 教训：cp 静默失败 + stamp 照写 -> 幂等短路掩盖缺库（swapp 裸库启动，
+  # motionDetect 13% 照跑）。所有需要的补丁库都存在才写 stamp，否则下次 prep 重试。
+  NEED=""
+  [ "$easymd" = "0" ] && NEED="$NEED /tmp/libpatch/libmd_share.so"
+  [ "$iva" = "0" ] && NEED="$NEED /tmp/libpatch/librockiva.so"
+  { [ "$motion" = "0" ] || [ "$kg" = "0" ]; } && NEED="$NEED /tmp/libpatch/librkaiq.so"
+  OK=1
+  for f in $NEED; do [ -f "$f" ] || OK=0; done
+  if [ "$OK" = "1" ]; then
+    echo "$STAMP" > /tmp/libpatch/.stamp
+  else
+    echo "libpatch: WARN missing libs ($NEED), stamp NOT written"
+  fi
   sync
 }
 

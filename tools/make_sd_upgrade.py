@@ -52,6 +52,13 @@ def main() -> int:
             if not s.is_file():
                 errors.append(f"missing source: {sub}/{n}")
                 continue
+            # CRLF 门控（2026-12-08 教训）：Windows 文本编辑可能引入 \r\n，
+            # 设备 busybox sh source 后 "iva=0\r" 永远 != "0"，开关全部静默失效
+            raw = s.read_bytes()
+            if raw.count(b"\r\n") and (
+                n.endswith((".sh", ".conf", ".html", ".txt")) or n == "VERSION"
+            ):
+                errors.append(f"CRLF line endings in {sub}/{n} -> normalize to LF")
             d = OUT / "s4602_upgrade" / sub / n
             shutil.copy2(s, d)
             sizes.append(f"{sub}/{n} {d.stat().st_size}")
