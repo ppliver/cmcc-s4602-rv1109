@@ -182,7 +182,17 @@ fi
 # ---- module switches (optional layer) ----
 go2rtc=1
 easytier=1
+cloud=1
 [ -f /data/www/modules.conf ] && . /data/www/modules.conf 2>/dev/null
+
+# ---- 1a) cloud off: drop default route (2026-12-08 streamer-only mode) ----
+# 云端 TCP 由 swapp/swnetservice 自持直连 36.213.184.74:50661（杀进程会被 vendor
+# respawn 且不影响连接），vendor 内核无 netfilter —— 唯一干净断法是删默认路由。
+# LAN 192.168.6.0/24 走链路路由不受影响：SSH/webd/UDP 图传全部正常。
+if [ "$cloud" = "0" ]; then
+  route del default 2>/dev/null && echo "cloud off: default route dropped" \
+    || echo "cloud off: no default route (already dropped)"
+fi
 
 # ---- 1b) easytier mesh VPN TUN mode ----
 # tun.ko = vendor-ABI-aligned rebuild (CONFIG_IPV6=y, net_device mtu@0x140).
@@ -305,6 +315,8 @@ echo "IQ settle done, swapp_patched alive"
 if ! ps w | grep '[h]264out_v4' >/dev/null 2>&1; then
   . /data/www/stream.conf 2>/dev/null
   if [ "$w" = "1920" ]; then CAPW="--capw 2560 --caph 1440"; else CAPW=""; fi
+  # mirror 只在 go2rtc 启用时挂上（无消费者的 localhost UDP 是无效流量）
+  if [ "$go2rtc" = "1" ]; then MIRROR="--mirror 127.0.0.1:5602"; else MIRROR=""; fi
   rm -f /tmp/h264out.log
   /tmp/rtlib/rtlib/ld-linux-armhf.so.3 \
     --library-path /tmp/rtlib/rtlib:/system/lib:/lib \
@@ -313,7 +325,7 @@ if ! ps w | grep '[h]264out_v4' >/dev/null 2>&1; then
     --w ${w:-1280} --h ${h:-720} --fps ${fps:-25} \
     --kbps ${kbps:-1500} --gop ${gop:-25} \
     --codec ${codec:-h264} --pace ${pace:-3} --cir ${cir:-2} $CAPW \
-    --mirror 127.0.0.1:5602 \
+    $MIRROR \
     > /tmp/h264out.log 2>&1 &
   echo "h264out started (conf: ${w:-1280}x${h:-720} ${codec:-h264} ${kbps:-1500}k)"
 else
