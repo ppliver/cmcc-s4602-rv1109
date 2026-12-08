@@ -119,6 +119,15 @@
   </div>
 
   <div class="card">
+    <h2><span class="dot" id="etdot"></span>EasyTier mesh VPN</h2>
+    <div class="row">
+      <span class="pill" id="et_pill">--</span>
+      <button class="ghost" id="et_btn" onclick="toggleEasy()">--</button>
+    </div>
+    <div class="hint">TUN 模式 mesh VPN（tun0 = 10.123.123.77/24，配置 easytier_ltecar.toml）。需要外网出口——与云封锁（host reject）互不影响。写入 modules.conf 持久化，重启保持。关闭时 TUN 网段（10.123.123.x）经 VPN 的访问全部中断。</div>
+  </div>
+
+  <div class="card">
     <h2>云端流参数（para 只读）</h2>
     <div class="kv" id="para_kv"><span class="k">--</span><span class="v">--</span></div>
     <div class="hint">来源 /data/.swdb/para（vendor 参数库，本页只读展示）。main_stream_* 是云端流的档位（1440p@25），与上方内网推流参数相互独立、互不影响。</div>
@@ -166,9 +175,15 @@ async function refresh(){
     $("cloud_pill").className = "pill " + (cloudOn ? "on" : "off");
     $("cloud_btn").textContent = cloudOn ? "断开云链路" : "恢复云链路";
     $("cloud_btn").dataset.on = cloudOn ? "1" : "0";
-    /* AI 功能开关状态 */
+    /* easytier + AI 功能开关状态 */
     try{
       const m = await (await fetch("/api/modules")).json();
+      const et = m.easytier === "on";
+      $("et_pill").textContent = et ? "运行中 (tun0)" : "已关闭";
+      $("et_pill").className = "pill " + (et ? "on" : "off");
+      $("etdot").className = "dot " + (et ? "on" : "off");
+      $("et_btn").textContent = et ? "关闭 EasyTier" : "开启 EasyTier";
+      $("et_btn").dataset.on = et ? "1" : "0";
       const restart = m.swapp_pid && m.swapp_pid > 0;
       $("adot").className = "dot " + (restart ? "on" : "off");
       for (const f of ["easymd","iva","motion","kg"]) {
@@ -229,6 +244,18 @@ async function toggleCloud(){
   if(!confirm(on ? "恢复云链路（删除 reject 封锁路由，写回 cloud=1）？" : "断开云链路（封锁两台云服务器，写回 cloud=0，重启保持）？")) return;
   try{ const d = await (await fetch("/api/cloud?on="+on)).json(); toast(d.msg); }catch(e){ toast("请求失败"); }
   setTimeout(refresh, 1500);
+}
+async function toggleEasy(){
+  const btn = event ? event.target : null;
+  const on = $("et_btn").dataset.on === "1";
+  if(!confirm(on ? "关闭 EasyTier？（tun0 网段 VPN 访问中断，重启保持关闭）" : "开启 EasyTier？（加载 tun.ko 并启动 easytier-mini）")) return;
+  if(btn) { btn.disabled = true; btn.textContent = on ? "关闭中..." : "启动中..."; }
+  try{
+    const d = await (await fetch("/api/modules?easytier=" + (on ? "off" : "on"))).json();
+    toast(d.ok ? d.msg : ("失败: " + d.msg));
+  }catch(e){ toast("请求失败"); }
+  if(btn) { btn.disabled = false; }
+  setTimeout(refresh, 3000);
 }
 async function toggleFeat(feat){
   const btn = $("btn_"+feat);

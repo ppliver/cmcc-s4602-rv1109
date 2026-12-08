@@ -4,7 +4,7 @@
 #
 # Layout (2026-11-18 SD upgrade firmware):
 #   base     = h264out UDP streaming + webd web console + self-heal chain
-#   optional = go2rtc (enhanced patch build) + easytier TUN mesh (vendor-aligned tun.ko)
+#   optional = easytier TUN mesh (vendor-aligned tun.ko)
 #   On every boot stage 0 syncs /data/www from the SD card "s4602_upgrade" payload
 #   when its VERSION differs -> firmware upgrade = swap SD, power cycle. No serial.
 #
@@ -180,7 +180,6 @@ if [ ! -s /tmp/resolv.conf ]; then
 fi
 
 # ---- module switches (optional layer) ----
-go2rtc=1
 easytier=1
 cloud=1
 [ -f /data/www/modules.conf ] && . /data/www/modules.conf 2>/dev/null
@@ -322,8 +321,7 @@ echo "IQ settle done, swapp_patched alive"
 if ! ps w | grep '[h]264out_v4' >/dev/null 2>&1; then
   . /data/www/stream.conf 2>/dev/null
   if [ "$w" = "1920" ]; then CAPW="--capw 2560 --caph 1440"; else CAPW=""; fi
-  # mirror 只在 go2rtc 启用时挂上（无消费者的 localhost UDP 是无效流量）
-  if [ "$go2rtc" = "1" ]; then MIRROR="--mirror 127.0.0.1:5602"; else MIRROR=""; fi
+  # --mirror 已随 go2rtc 一起移除（无消费者的 localhost UDP 是无效流量）
   rm -f /tmp/h264out.log
   /tmp/rtlib/rtlib/ld-linux-armhf.so.3 \
     --library-path /tmp/rtlib/rtlib:/system/lib:/lib \
@@ -332,51 +330,12 @@ if ! ps w | grep '[h]264out_v4' >/dev/null 2>&1; then
     --w ${w:-1280} --h ${h:-720} --fps ${fps:-25} \
     --kbps ${kbps:-1500} --gop ${gop:-25} \
     --codec ${codec:-h264} --pace $(( (${pace:-3}) * 1000 )) --cir ${cir:-2} $CAPW \
-    $MIRROR \
     > /tmp/h264out.log 2>&1 &
   echo "h264out started (conf: ${w:-1280}x${h:-720} ${codec:-h264} ${kbps:-1500}k)"
 else
   echo "h264out already running, skip"
 fi
 
-# ---- 7) go2rtc optional module (run from /tmp; xz source if present) ----
-if [ "$go2rtc" = "1" ]; then
-  if [ ! -x /tmp/go2rtc_linux_arm ]; then
-    if [ -f /data/www/go2rtc.xz ]; then
-      xz -dkc /data/www/go2rtc.xz > /tmp/go2rtc_linux_arm
-      chmod +x /tmp/go2rtc_linux_arm
-    elif [ -f /data/www/go2rtc_linux_arm ]; then
-      cp /data/www/go2rtc_linux_arm /tmp/go2rtc_linux_arm
-      chmod +x /tmp/go2rtc_linux_arm
-    fi
-  fi
-  if [ -x /tmp/go2rtc_linux_arm ] && ! ps w | grep '[g]o2rtc' >/dev/null 2>&1; then
-    cd /data/www
-    /tmp/go2rtc_linux_arm > /tmp/go2rtc.log 2>&1 &
-    echo "go2rtc started"
-  fi
-  # go2rtc watchdog (leftover from 2026-11-18 mp4 panic saga): probe every 20s,
-  # restart on silent death, max 10 restarts per boot (counter in /tmp).
-  (while true; do
-    sleep 20
-    g=1
-    [ -f /data/www/modules.conf ] && . /data/www/modules.conf 2>/dev/null
-    [ "${go2rtc:-1}" = "1" ] || continue
-    [ -x /tmp/go2rtc_linux_arm ] || continue
-    if ! ps w | grep '[g]o2rtc' >/dev/null 2>&1; then
-      R=$(cat /tmp/.go2rtc_restarts 2>/dev/null); R=${R:-0}
-      if [ "$R" -lt 10 ]; then
-        echo $((R+1)) > /tmp/.go2rtc_restarts
-        echo "$(date) go2rtc watchdog: restart #$((R+1))" >> /data/www/go2rtc_watchdog.log
-        cd /data/www
-        /tmp/go2rtc_linux_arm > /tmp/go2rtc.log 2>&1 &
-      fi
-    fi
-  done) &
-  echo "go2rtc watchdog armed"
-else
-  echo "go2rtc disabled by modules.conf"
-fi
 
 echo "=== bootfix v7 done ==="
 

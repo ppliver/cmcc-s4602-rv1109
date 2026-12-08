@@ -4,7 +4,7 @@
  *   GET /api/status      → JSON 状态（推流进程/实测fps/延迟/云链路/para）
  *   GET /api/stream      → ?action=start|stop&res=720p|1080p|1440p&kbps=500..6000&fps=15|20|25|30&gop=10..120
  *   GET /api/cloud       → ?on=1|0  (默认路由开关 = 云链路开关)
- *   GET /api/modules     → ?go2rtc=on|off      (预览服务开关, 持久化 modules.conf)
+ *   GET /api/modules     → ?easytier=on|off    (mesh VPN 开关, 持久化 modules.conf)
  *                        → ?easymd|iva|motion|kg=on|off  (AI 功能开关, 后台重启 swapp,
  *                          经 swapp_ctl.sh 打补丁库 /tmp/libpatch, 持久化 modules.conf)
  *                          无参数 = 查询全部状态(pids + 各开关值)
@@ -98,16 +98,12 @@ static void stream_start(int w, int h, int fps, int kbps, int gop, const char *c
     /* 1080p = 1440p 旁路采集 + 中心裁切（scale2 缩放档上限 1280 宽，无法直接出 1080p） */
     char capw[64] = "";
     if (w == 1920 && h == 1080) snprintf(capw, sizeof capw, " --capw 2560 --caph 1440");
-    /* --mirror 127.0.0.1:5602: go2rtc camera1 源 (exec:rtp2pipe 5602) 全靠 h264out 的
-     * 第二个 UDP 目的(127.0.0.1:5602)喂裸流。bootfix.sh 有、webd 重启路径漏了 ->
-     * 只要 h264out 被 /api/stream 重启过, rtp2pipe 收不到流, webrtc 空屏。补齐。
-     * 注意: 必须写成 IP:PORT 单 token（不能拆成 "IP PORT"），h264out.c 只认单 token。 */
     snprintf(cmd, sizeof cmd,
         "/tmp/rtlib/rtlib/ld-linux-armhf.so.3 "
         "--library-path /tmp/rtlib/rtlib:/system/lib:/lib "
         "/tmp/h264out_v4 --src nv12 --dev /dev/video21 --ip %s --port %d "
         "--w %d --h %d --fps %d --kbps %d --gop %d --codec %s --pace %d --cir %d%s "
-        "--mirror 127.0.0.1:5602 > " LOG " 2>&1 &",
+        "> " LOG " 2>&1 &",
         ip, port, w, h, fps, kbps, gop, codec, pace_ms * 1000, cir, capw);
     run(cmd);
     /* 启动确认：2s 后检查进程在不在，不在则重试一次 */
@@ -341,17 +337,15 @@ static void api_cloud(int fd, const char *q) {
     }
 }
 
-/* ---------- /api/modules：go2rtc(+rtp2pipe) 服务开关 + AI 功能开关 ----------
- * rtp2pipe 是 go2rtc 的 exec producer 子进程，单独开关无意义，
- * 一个开关控两个。持久化写 /data/www/modules.conf 的 go2rtc=0|1：
- * bootfix 开机段与 20s watchdog 都会重读该文件，off 后重启/守护
- * 都不会再拉起（省 CPU），on 后由本接口立即拉起。 */
+/* ---------- /api/modules：easytier mesh VPN 开关 + AI 功能开关 ----------
+ * 持久化写 /data/www/modules.conf 的 easytier=0|1：
+ * bootfix 开机段会重读该文件，off 后重启不再拉起，on 后由本接口立即拉起。 */
 #define MODCONF "/data/www/modules.conf"
 
 static int pid_of(const char *name) {
     /* name 传入裸名，grep 用 [x]name 防自匹配：
      * [%c] 放首字符、%s 放 name+1（其余部分），拼出 [g]o2rtc 这类模式。
-     * 坑：若 %s 传完整 name 会得到 [g]go2rtc（双 g）恒不匹配。 */
+     * 坑：若 %s 传完整 name 会得到 [e]easytier-mini（双 e）恒不匹配。 */
     char cmd[128];
     snprintf(cmd, sizeof cmd, "ps w | grep '[%c]%s' | grep -v grep", name[0], name + 1);
     FILE *f = popen(cmd, "r");
@@ -408,17 +402,16 @@ static void conf_set(const char *path, const char *key, const char *val) {
         sync();
     }
 }
-static void go2rtc_start(void) {
-    if (pid_of("go2rtc") > 1) return;
-    if (access("/tmp/go2rtc_linux_arm", X_OK) != 0) {
-        if (access("/data/www/go2rtc.xz", R_OK) == 0)
-            run("xz -dkc /data/www/go2rtc.xz > /tmp/go2rtc_linux_arm && chmod +x /tmp/go2rtc_linux_arm");
-        else if (access("/data/www/go2rtc_linux_arm", X_OK) == 0)
-            run("cp /data/www/go2rtc_linux_arm /tmp/go2rtc_linux_arm && chmod +x /tmp/go2rtc_linux_arm");
-    }
-    if (access("/tmp/go2rtc_linux_arm", X_OK) != 0) return;
-    /* 必须 cd /data/www：go2rtc 用相对路径找 go2rtc.yaml */
-    run("cd /data/www && /tmp/go2rtc_linux_arm > /tmp/go2rtc.log 2>&1 &");
+static void easytier_start(void) {
+    if (pid_of("easytier-mini") > 1) return;
+    /* tun.ko 一次性保险丝：insmod 前先清陈旧失败标志（曾静默阻断数月），成功再删 */
+    run("mkdir -p /dev/net /tmp/bk; { [ -c /dev/net/tun ] || mknod /dev/net/tun c 10 200; }");
+    run("rm -f /data/www/.tun_insmod_failed; "
+        "grep -q '^tun ' /proc/modules 2>/dev/null || insmod /data/www/tun.ko 2>/dev/null; "
+        "grep -q '^tun ' /proc/modules 2>/dev/null && echo tun ok");
+    run("mount -t ubifs /dev/ubi13_0 /tmp/bk 2>/dev/null");
+    /* RUST_LOG=off：easytier-mini 无 --log-level，不加会刷屏填爆 17.5MB /data（2026-11-18 事故） */
+    run("cd /data/www && RUST_LOG=off /tmp/bk/easytier-mini -c /data/www/easytier_ltecar.toml >> /tmp/easytier_ltecar.log 2>&1 &");
 }
 /* 读 k=v（返回 1 命中），配合 conf_set 做状态回显 */
 static int conf_get(const char *path, const char *key, char *out, size_t n) {
@@ -439,21 +432,20 @@ static int conf_get(const char *path, const char *key, char *out, size_t n) {
 }
 
 static void api_modules(int fd, const char *q) {
-    if (strstr(q, "go2rtc=off")) {
-        conf_set(MODCONF, "go2rtc", "0");
-        proc_stop("go2rtc");            /* 退出时由 killtimeout=5 回收 exec producer */
-        sleep(2);
-        proc_stop("rtp2pipe");          /* 兜底孤儿（go2rtc 未正常回收时） */
-        send_json(fd, "{\"ok\":1,\"msg\":\"go2rtc+rtp2pipe stopped (go2rtc=0 persisted)\"}");
+    if (strstr(q, "easytier=off")) {
+        conf_set(MODCONF, "easytier", "0");
+        proc_stop("easytier-mini");
+        run("sleep 1; ip link del tun0 2>/dev/null");   /* 进程退出可能不清理 TUN */
+        send_json(fd, "{\"ok\":1,\"msg\":\"easytier stopped (easytier=0 persisted)\"}");
         return;
     }
-    if (strstr(q, "go2rtc=on")) {
-        conf_set(MODCONF, "go2rtc", "1");
-        go2rtc_start();
-        sleep(2);
-        send_json(fd, pid_of("go2rtc") > 1
-            ? "{\"ok\":1,\"msg\":\"go2rtc started (go2rtc=1 persisted)\"}"
-            : "{\"ok\":0,\"msg\":\"go2rtc binary missing (go2rtc.xz?)\"}");
+    if (strstr(q, "easytier=on")) {
+        conf_set(MODCONF, "easytier", "1");
+        easytier_start();
+        sleep(3);
+        send_json(fd, pid_of("easytier-mini") > 1
+            ? "{\"ok\":1,\"msg\":\"easytier started (easytier=1 persisted)\"}"
+            : "{\"ok\":0,\"msg\":\"easytier start failed (tun.ko / mini / toml missing?)\"}");
         return;
     }
     /* ---- AI 功能开关（easymd/iva/motion/kg）----
@@ -488,16 +480,16 @@ static void api_modules(int fd, const char *q) {
         }
     }
     /* ---- 状态查询 ---- */
-    int g = pid_of("go2rtc"), r = pid_of("rtp2pipe"), s = pid_of("swapp_patched");
+    int g = pid_of("easytier-mini"), s = pid_of("swapp_patched");
     char val[8], md[4][8], j[400];
     for (unsigned i = 0; i < 4; i++) {
         int got = conf_get(MODCONF, feats[i], val, sizeof val);
         snprintf(md[i], sizeof md[i], "%s", (got && !strcmp(val, "0")) ? "off" : "on");
     }
     snprintf(j, sizeof j,
-        "{\"ok\":1,\"go2rtc\":\"%s\",\"go2rtc_pid\":%d,\"rtp2pipe_pid\":%d,"
+        "{\"ok\":1,\"easytier\":\"%s\",\"easytier_pid\":%d,"
         "\"swapp_pid\":%d,\"easymd\":\"%s\",\"iva\":\"%s\",\"motion\":\"%s\",\"kg\":\"%s\"}",
-        g > 1 ? "on" : "off", g > 1 ? g : 0, r > 1 ? r : 0,
+        g > 1 ? "on" : "off", g > 1 ? g : 0,
         s > 1 ? s : 0, md[0], md[1], md[2], md[3]);
     send_json(fd, j);
 }
