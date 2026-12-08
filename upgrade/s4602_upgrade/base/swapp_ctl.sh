@@ -42,6 +42,15 @@ if [ "$iva" = "0" ]; then
   iva=1
   sed -i 's/^iva=0/iva=1/' $CONF 2>/dev/null
 fi
+# easymd 补丁锁定（2026-12-08 实测）：move_detection_async_send ret0 同样破坏
+# 队列背压——easymd=0 + motion=0 时 swapp 两个未命名线程各空转 ~58%（总 +115%）、
+# load 12+，约 3.5 分钟后崩溃 → 看门狗复位循环（两次 boot 复现，均死于 ~220s）。
+# 恢复 easymd=on 后立即稳定。easymd 强制为 1。
+if [ "$easymd" = "0" ]; then
+  echo "easymd=0 REJECTED (async_send ret0 breaks backpressure, swapp spins +115% then resets); forcing easymd=1"
+  easymd=1
+  sed -i 's/^easymd=0/easymd=1/' $CONF 2>/dev/null
+fi
 
 # ---- 补丁字节（ARM 指令，八进制转义，busybox printf 实测支持）----
 # RET0 = mov r0,#0; bx lr  = e3a00000 e12fff1e

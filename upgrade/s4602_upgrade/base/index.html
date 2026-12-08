@@ -136,7 +136,7 @@
   <div class="card">
     <h2><span class="dot" id="adot"></span>AI 功能开关（swapp）</h2>
     <div class="row" id="feat_rows">
-      <span class="k">移动侦测</span><span class="pill" id="pill_easymd">--</span>
+      <span class="k">移动侦测<span style="color:var(--dim);font-size:12px">(锁定:补丁已证伪)</span></span><span class="pill" id="pill_easymd">--</span>
       <button class="ghost" id="btn_easymd" onclick="toggleFeat('easymd')">--</button>
     </div>
     <div class="row">
@@ -189,7 +189,7 @@ async function refresh(){
       $("adot").className = "dot " + (restart ? "on" : "off");
       for (const f of ["easymd","iva","motion","kg"]) {
         const en = m[f] !== "off";
-        const locked = (f==="iva" || f==="kg");
+        const locked = (f==="iva" || f==="kg" || f==="easymd");
         $("pill_"+f).textContent = restart ? (locked ? "锁定" : (en ? "开启" : "已停用")) : "重启中";
         $("pill_"+f).className = "pill " + (restart ? (en ? "on" : "off") : "off");
         const btn = $("btn_"+f);
