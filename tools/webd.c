@@ -376,14 +376,17 @@ static void proc_stop(const char *name) {
     }
 }
 /* 改 k=v 行（保留其它行），文件不存在则创建 */
+/* 2026-12-09 坑：MAXL 曾为 16，modules.conf 加 mic 注释后变 18 行 ->
+ * mic=1 落在第 18 行被静默丢弃，mic 开关变成摆设（写 0 也写不进去）。
+ * 行数上限放到 64，任何新增开关都不会再被截断。 */
 static void conf_set(const char *path, const char *key, const char *val) {
-    enum { MAXL = 16, LEN = 96 };
+    enum { MAXL = 64, LEN = 160 };
     static char lines[MAXL][LEN];
     int n = 0, found = 0;
     size_t kl = strlen(key);
     FILE *f = fopen(path, "r");
     if (f) {
-        char line[128];
+        char line[160];
         while (fgets(line, sizeof line, f) && n < MAXL) {
             line[strcspn(line, "\r\n")] = 0;
             if (!strncmp(line, key, kl) && line[kl] == '=') {
@@ -395,7 +398,11 @@ static void conf_set(const char *path, const char *key, const char *val) {
         }
         fclose(f);
     }
-    if (!found && n < MAXL) snprintf(lines[n++], LEN, "%s=%s", key, val);
+    if (!found) {
+        /* 极端情况下宁可挤掉最后一行，也不能让开关静默丢失 */
+        if (n < MAXL) snprintf(lines[n++], LEN, "%s=%s", key, val);
+        else snprintf(lines[MAXL - 1], LEN, "%s=%s", key, val);
+    }
     f = fopen(path, "w");
     if (f) {
         for (int i = 0; i < n; i++) fprintf(f, "%s\n", lines[i]);
