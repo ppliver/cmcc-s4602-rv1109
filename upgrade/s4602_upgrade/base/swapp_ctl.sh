@@ -65,6 +65,30 @@ RET0='\343\240\000\000\341\057\377\036'
 NOP='\341\240\000\000'
 
 prep() {
+  # ---- ALSA 采集设备物理开关（mic=0 = 关麦克风，2026-12-09）----
+  # NOP mic_enable 只挡云 SDK 配置回调，easymedia 仍无条件建 SourceFlow:alsa
+  # （card1 pcmC1D0c = ES7202 麦克风 ADC）。
+  # 坑：chmod 000 对 root 无效（CAP_DAC_OVERRIDE 照样 open，已实测 fd 154 仍在）。
+  # 正解：bind /dev/null 盖住节点 —— open 成功但 ALSA ioctl 全 ENOTTY ->
+  #      AlsaCaptureStream::Open() 失败，音频源建不出来（库自带该失败分支）。
+  # devtmpfs 重启重建节点，所以必须在 swapp 启动前（本 prep）做，且幂等。
+  NODE=/dev/snd/pcmC1D0c
+  if [ -e "$NODE" ]; then
+    if [ "$mic" = "0" ]; then
+      if mount 2>/dev/null | grep -q "on $NODE "; then
+        echo "alsa: capture node already masked (mic=0)"
+      else
+        mount --bind /dev/null "$NODE" 2>/dev/null && \
+          echo "alsa: capture node MASKED by /dev/null (mic=0, audio off)"
+      fi
+    else
+      if mount 2>/dev/null | grep -q "on $NODE "; then
+        umount "$NODE" 2>/dev/null && echo "alsa: capture node unmasked (mic=1)"
+      else
+        echo "alsa: capture node normal (mic=1)"
+      fi
+    fi
+  fi
   # ---- swapp 二进制：mic 开关（payload 含 stock mic_enable 调用）----
   # mic=0 -> NOP @file 0xDAEE4(896740) 原 41dbfceb = bl mic_enable(0x21bf0)
   # mic=1 -> 保持 stock 字节（音频/对讲正常）
