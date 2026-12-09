@@ -6,7 +6,14 @@
 #   iva=0     人形检测 IVA（librockiva.so, ~14% CPU）
 #   motion=0  ANR 运动估计 motionDetectThread（librkaiq.so, ~26% CPU）
 #   kg=0      NR 增益参数 kgThread（librkaiq.so, ~16% CPU）
+#   mic=0     音频/对讲（swapp mic_enable 调用, alsa ~5-9% CPU）——见下
 #   go2rtc=1  预览服务（另一开关，见 webd /api/modules）
+#
+# mic 开关（2026-12-09）：payload 保持 vendor stock 的 bl mic_enable 调用（音频正常）；
+# mic=0 时在 xz 解压后对 /tmp/swapp_patched @0xDAEE4 打 NOP（mov r0,r0），
+# 掐掉 hemu_dev_config_callback 里的 mic enable —— 云 SDK 每轮开机回放强制
+# mic_status=1 拉起源流 alsa 线程（~9% CPU），NOP 后 para 的 mic_status=0 生效。
+# 代价：APP 听音 + 对讲（同一套 vendor 音频引擎）一起失效。默认 mic=1。
 #
 # 机制：把 vendor 库复制到 /tmp/libpatch 并打字节补丁，swapp 启动时用
 # LD_LIBRARY_PATH=/tmp/libpatch:... 让补丁版优先加载。vendor /system 库
@@ -22,7 +29,7 @@
 CONF=/data/www/modules.conf
 
 # 默认值（modules.conf 缺失或键缺失时）
-easymd=1; iva=1; motion=1; kg=1
+easymd=1; iva=1; motion=1; kg=1; mic=1
 [ -f $CONF ] && . $CONF 2>/dev/null
 
 # kg 补丁锁定（2026-12-07/08 两次串口实锤）：kg=0 时 xc:kgThread 在 ~6s 段错误
@@ -58,6 +65,26 @@ RET0='\343\240\000\000\341\057\377\036'
 NOP='\341\240\000\000'
 
 prep() {
+  # ---- swapp 二进制：mic 开关（payload 含 stock mic_enable 调用）----
+  # mic=0 -> NOP @file 0xDAEE4(896740) 原 41dbfceb = bl mic_enable(0x21bf0)
+  # mic=1 -> 保持 stock 字节（音频/对讲正常）
+  # stamp 含 mic 位：切换开关后 xz 重新解压 + 按需重打，幂等。
+  SWSTAMP="$easymd$iva$motion$kg$mic"
+  if [ "$(cat /tmp/.swapp_stamp 2>/dev/null)" != "$SWSTAMP" ] || [ ! -x /tmp/swapp_patched ]; then
+    if [ -f /data/www/swapp_patched.xz ]; then
+      xz -dkc /data/www/swapp_patched.xz > /tmp/swapp_patched
+      chmod +x /tmp/swapp_patched
+      if [ "$mic" = "0" ]; then
+        printf "$NOP" | dd of=/tmp/swapp_patched bs=1 seek=896740 conv=notrunc 2>/dev/null
+        echo "swapp binary: mic DISABLED (NOP @0xDAEE4, audio/talkback off)"
+      else
+        echo "swapp binary: mic enabled (stock call, audio/talkback OK)"
+      fi
+      echo "$SWSTAMP" > /tmp/.swapp_stamp
+    else
+      echo "WARN: /data/www/swapp_patched.xz missing, cannot (re)build swapp_patched"
+    fi
+  fi
   STAMP="$easymd$iva$motion$kg"
   mkdir -p /tmp/libpatch
   if [ "$(cat /tmp/libpatch/.stamp 2>/dev/null)" = "$STAMP" ]; then
@@ -140,7 +167,7 @@ start_swapp() {
   ALG_PATH=/tmp/libpatch/ \
   LD_LIBRARY_PATH=/tmp/libpatch:/system/lib/algorithms:/system/lib:/system/lib \
   /tmp/swapp_patched > /tmp/swapp.log 2>&1 &
-  echo "swapp_patched started (libpatch: easymd=$easymd iva=$iva motion=$motion kg=$kg)"
+  echo "swapp_patched started (libpatch: easymd=$easymd iva=$iva motion=$motion kg=$kg mic=$mic)"
 }
 
 start_h264out() {

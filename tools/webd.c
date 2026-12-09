@@ -7,6 +7,7 @@
  *   GET /api/modules     → ?easytier=on|off    (mesh VPN 开关, 持久化 modules.conf)
  *                        → ?easymd|iva|motion|kg=on|off  (AI 功能开关, 后台重启 swapp,
  *                          经 swapp_ctl.sh 打补丁库 /tmp/libpatch, 持久化 modules.conf)
+ *                        → ?mic=on|off  (云端 APP 听音/对讲; off = NOP mic_enable@0xDAEE4)
  *                          无参数 = 查询全部状态(pids + 各开关值)
  * 静态编译，busybox sh 执行外部动作。仅限内网使用。
  */
@@ -448,13 +449,15 @@ static void api_modules(int fd, const char *q) {
             : "{\"ok\":0,\"msg\":\"easytier start failed (tun.ko / mini / toml missing?)\"}");
         return;
     }
-    /* ---- AI 功能开关（easymd/iva/motion/kg）----
+    /* ---- AI 功能开关（easymd/iva/motion/kg）+ 音频开关（mic）----
      * on/off -> 写 modules.conf -> 后台 swapp_ctl.sh restart：
      * 杀 h264out+swapp -> prep /tmp/libpatch（按需打补丁库）->
      * 起 swapp_patched（喂狗接管）-> IQ settle 35s -> 重建 h264out。
-     * 立即应答，前端轮询 /api/modules 的 swapp_pid 观察恢复。 */
-    static const char *feats[] = { "easymd", "iva", "motion", "kg" };
-    for (unsigned i = 0; i < sizeof feats / sizeof feats[0]; i++) {
+     * 立即应答，前端轮询 /api/modules 的 swapp_pid 观察恢复。
+     * mic=off 额外含义：prep 解压 swapp 后 NOP mic_enable -> APP 听音/对讲失效。 */
+    static const char *feats[] = { "easymd", "iva", "motion", "kg", "mic" };
+    const unsigned NFEAT = sizeof feats / sizeof feats[0];
+    for (unsigned i = 0; i < NFEAT; i++) {
         char pat[24];
         snprintf(pat, sizeof pat, "%s=off", feats[i]);
         if (strstr(q, pat)) {
@@ -481,16 +484,17 @@ static void api_modules(int fd, const char *q) {
     }
     /* ---- 状态查询 ---- */
     int g = pid_of("easytier-mini"), s = pid_of("swapp_patched");
-    char val[8], md[4][8], j[400];
-    for (unsigned i = 0; i < 4; i++) {
+    char val[8], md[5][8], j[480];
+    for (unsigned i = 0; i < NFEAT; i++) {
         int got = conf_get(MODCONF, feats[i], val, sizeof val);
         snprintf(md[i], sizeof md[i], "%s", (got && !strcmp(val, "0")) ? "off" : "on");
     }
     snprintf(j, sizeof j,
         "{\"ok\":1,\"easytier\":\"%s\",\"easytier_pid\":%d,"
-        "\"swapp_pid\":%d,\"easymd\":\"%s\",\"iva\":\"%s\",\"motion\":\"%s\",\"kg\":\"%s\"}",
+        "\"swapp_pid\":%d,\"easymd\":\"%s\",\"iva\":\"%s\",\"motion\":\"%s\",\"kg\":\"%s\","
+        "\"mic\":\"%s\"}",
         g > 1 ? "on" : "off", g > 1 ? g : 0,
-        s > 1 ? s : 0, md[0], md[1], md[2], md[3]);
+        s > 1 ? s : 0, md[0], md[1], md[2], md[3], md[4]);
     send_json(fd, j);
 }
 

@@ -154,6 +154,15 @@
     <div class="hint">运动估计(3DNR)关闭省约 2% CPU（弱光噪点略增，可随时开回）；人形检测(iva)关闭省约 12% CPU（v2 补丁已验证稳定）。<b>NR增益线程(kg)与移动侦测(easymd)锁定：补丁实验证实关闭会导致断图传/复位循环，禁止关闭</b>。设置持久化、重启保持；切换需重启 swapp（约 40 秒，推流短暂中断）。</div>
   </div>
 
+  <div class="card">
+    <h2><span class="dot" id="micdot"></span>音频 / 对讲（云端 APP）</h2>
+    <div class="row">
+      <span class="k">声音 + 对讲<span style="color:var(--dim);font-size:12px">(关闭省 alsa ~5-9%CPU)</span></span><span class="pill" id="pill_mic">--</span>
+      <button class="ghost" id="btn_mic" onclick="toggleFeat('mic')">--</button>
+    </div>
+    <div class="hint">关闭 = NOP swapp 的 mic_enable 调用（文件偏移 0xDAEE4），云端 APP 的「听声音」与「对讲」会<b>同时失效</b>——vendor 音频引擎共用同一入口。开启 = vendor stock 行为，音频正常。<b>默认开启</b>；切换需重启 swapp（约 40 秒，推流短暂中断）。</div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
 <script>
@@ -186,7 +195,7 @@ async function refresh(){
       $("et_btn").dataset.on = et ? "1" : "0";
       const restart = m.swapp_pid && m.swapp_pid > 0;
       $("adot").className = "dot " + (restart ? "on" : "off");
-      for (const f of ["easymd","iva","motion","kg"]) {
+      for (const f of ["easymd","iva","motion","kg","mic"]) {
         const en = m[f] !== "off";
         const locked = (f==="kg" || f==="easymd");
         $("pill_"+f).textContent = restart ? (locked ? "锁定" : (en ? "开启" : "已停用")) : "重启中";
@@ -197,6 +206,7 @@ async function refresh(){
         btn.disabled = locked;
         if (locked) { btn.style.opacity = .45; btn.style.cursor = "not-allowed"; }
       }
+      $("micdot").className = "dot " + ((m.mic !== "off" && restart) ? "on" : "off");
     }catch(e){ $("adot").className = "dot off"; }
     $("cdot").className = "dot " + (cloudOn ? "on" : "off");
     /* para: "k = v;k = v;..." */
@@ -260,8 +270,9 @@ async function toggleEasy(){
 async function toggleFeat(feat){
   const btn = $("btn_"+feat);
   const on = btn.dataset.on === "1";
-  const names = {easymd:"移动侦测", iva:"人形检测", motion:"运动估计(3DNR)", kg:"NR增益线程"};
-  if(!confirm((on ? "停用 " : "启用 ") + names[feat] + "？\nswapp 将重启（约 40 秒，预览/推流短暂中断），设置持久化。")) return;
+  const names = {easymd:"移动侦测", iva:"人形检测", motion:"运动估计(3DNR)", kg:"NR增益线程", mic:"声音+对讲"};
+  const extra = feat === "mic" ? "\n注意：关闭后 APP 听音与对讲会同时失效。" : "";
+  if(!confirm((on ? "停用 " : "启用 ") + names[feat] + "？\nswapp 将重启（约 40 秒，预览/推流短暂中断），设置持久化。" + extra)) return;
   btn.disabled = true; btn.textContent = on ? "停用中..." : "启用中...";
   try{
     const d = await (await fetch("/api/modules?" + feat + "=" + (on ? "off" : "on"))).json();

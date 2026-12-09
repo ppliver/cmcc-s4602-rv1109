@@ -35,12 +35,13 @@ PATCHES = [
     (0xA804C, "0a00a0e1", "0000a0e3"),
     (0xA7FD8, "0120a011", "0000a0e1"),
     (0x882AC, "03c0a011", "0000a0e1"),
-    # 2026-12-08 mic off: hemu_dev_config_callback 内 bl 0x21bf0(swcamera mic enable)
-    # @vaddr 0xEAEE4 -> file 0xDAEE4 NOP。云 SDK 每次开机回放强制 mic_status=1
-    # （SourceFlow:alsa ~9% CPU），NOP 后 para 的 mic_status=0 不再被覆盖。
-    (0xDAEE4, "41dbfceb", "0000a0e1"),
 ]
-EXPECT_MD5 = "7d6a1a7ce46f012a0c379672a0143369"  # v4: +mic enable NOP (2026-12-08)
+# 2026-12-09: mic enable NOP (0xDAEE4) REMOVED from the payload — it killed the
+# whole audio engine (APP listen + talkback), not just the mic. It is now a
+# runtime switch in swapp_ctl.sh (modules.conf mic=0 -> dd NOP after xz extract),
+# default mic=1 = stock call = audio works. Payload is back to the 3-patch
+# device-verified v3.
+EXPECT_MD5 = "488b51c2f6d0cc92d86f2122acde65ca"  # v3: 3 patches, mic stock
 
 
 def main() -> int:
