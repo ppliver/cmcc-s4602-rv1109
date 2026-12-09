@@ -48,7 +48,11 @@ if [ -z "$UPD" ]; then
         [ -f "$d/s4602_upgrade/VERSION" ] || continue
         SV=$(cat "$d/s4602_upgrade/VERSION" 2>/dev/null)
         IN=$(cat /data/www/.upgrade_version 2>/dev/null)
-        [ "$SV" != "$IN" ] && exec /bin/sh /data/www/bootfix.sh
+        # 只在 SD 版本「更新」时重跑，防降级同步（2026-12-09 事故：旧卡 .4 反复
+        # 覆盖设备新版本 -> bootfix/驱动逻辑回退 -> 开机异常重启循环）
+        SVN=$(echo "$SV" | tr -d '.')
+        INN=$(echo "$IN" | tr -d '.')
+        [ -n "$SV" ] && [ "$SV" != "$IN" ] && [ "${SVN:-0}" -gt "${INN:-0}" ] && exec /bin/sh /data/www/bootfix.sh
         exit 0
       done
     done
@@ -57,7 +61,13 @@ fi
 if [ -n "$UPD" ]; then
   SDV=$(cat "$UPD/VERSION" 2>/dev/null)
   INS=$(cat /data/www/.upgrade_version 2>/dev/null)
-  if [ -n "$SDV" ] && [ "$SDV" != "$INS" ]; then
+  # 防降级：只有 SD 版本数值上更新才同步（旧卡 .4 不得覆盖设备 .1x）
+  SDN=$(echo "$SDV" | tr -d '.')
+  INN=$(echo "$INS" | tr -d '.')
+  if [ -n "$SDV" ] && [ "$SDV" != "$INS" ] && [ "${SDN:-0}" -le "${INN:-0}" ]; then
+    echo "SD sync: SKIPPED downgrade (SD $SDV <= installed $INS), keeping device files"
+  fi
+  if [ -n "$SDV" ] && [ "$SDV" != "$INS" ] && [ "${SDN:-0}" -gt "${INN:-0}" ]; then
     echo "SD sync: found version $SDV (installed: ${INS:-none})"
     OK=1
     if [ -f "$UPD/MANIFEST.sizes" ]; then
@@ -147,6 +157,25 @@ while [ $i -lt 30 ]; do
   sleep 2; i=$((i+1))
 done
 echo "shadow -> $(grep -c 's4602ab' /data/.shadow 2>/dev/null) md5 lines (tries $((i+1)))"
+# ---- SSH 5min idle kick: vendor /etc/profile 的 export TMOUT=300 会让交互 ----
+# ---- shell 空闲 300s 自杀（dropbear 日志表现为整 5 分零几秒 Exited normally）----
+# ---- squashfs 只读，用去 TMOUT 副本 bind-mount 覆盖（2026-12-08 实锤）------
+# ---- 必须放在 dropbear 启动之前！2026-12-09 实测：放在 bootfix 末尾时，----
+# ---- dropbear 先起来，用户 16s 后登录读到原始 profile -> 照样 5 分钟被踢 ----
+# ---- 注意：设备 busybox sed 对 /etc/profile 输出 0 字节，必须用 cat|grep ----
+if [ -f /data/www/profile_notmout ]; then
+  if grep -q TMOUT /etc/profile 2>/dev/null; then
+    mount --bind /data/www/profile_notmout /etc/profile 2>/dev/null && \
+      echo "TMOUT override bind-mounted (5min idle kick removed)"
+  else
+    echo "TMOUT override already active"
+  fi
+else
+  cat /etc/profile | grep -v TMOUT > /data/www/profile_notmout 2>/dev/null
+  grep -q TMOUT /etc/profile 2>/dev/null && \
+    mount --bind /data/www/profile_notmout /etc/profile 2>/dev/null && \
+    echo "TMOUT override created + bind-mounted"
+fi
 rm -f /var/run/faillock/* 2>/dev/null
 mkdir -p /data/dropbear
 [ -f /data/dropbear/dropbear_rsa_host_key ] || \
@@ -169,23 +198,6 @@ fi
   fi
 done) &
 echo "dropbear guard started"
-# ---- SSH 5min idle kick: vendor /etc/profile 的 export TMOUT=300 会让交互 ----
-# ---- shell 空闲 300s 自杀（dropbear 日志表现为整 5 分零几秒 Exited normally）----
-# ---- squashfs 只读，用去 TMOUT 副本 bind-mount 覆盖（2026-12-08 实锤）------
-# ---- 注意：设备 busybox sed 对 /etc/profile 输出 0 字节，必须用 cat|grep ----
-if [ -f /data/www/profile_notmout ]; then
-  if grep -q TMOUT /etc/profile 2>/dev/null; then
-    mount --bind /data/www/profile_notmout /etc/profile 2>/dev/null && \
-      echo "TMOUT override bind-mounted (5min idle kick removed)"
-  else
-    echo "TMOUT override already active"
-  fi
-else
-  cat /etc/profile | grep -v TMOUT > /data/www/profile_notmout 2>/dev/null
-  grep -q TMOUT /etc/profile 2>/dev/null && \
-    mount --bind /data/www/profile_notmout /etc/profile 2>/dev/null && \
-    echo "TMOUT override created + bind-mounted"
-fi
 if ! ps w | grep '[w]ebd' >/dev/null 2>&1; then
   /data/www/webd >/tmp/webd.log 2>&1 &
   echo "webd started"

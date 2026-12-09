@@ -168,6 +168,7 @@
 <script>
 const $ = id => document.getElementById(id);
 let lastStat = "";
+let _switching = false;   /* 开关切换触发的受控重启窗口内，锁住所有开关按钮 */
 function toast(m){ const t=$("toast"); t.textContent=m; t.classList.add("show"); clearTimeout(t._t); t._t=setTimeout(()=>t.classList.remove("show"),2600); }
 async function refresh(){
   try{
@@ -201,10 +202,11 @@ async function refresh(){
         $("pill_"+f).textContent = restart ? (locked ? "锁定" : (en ? "开启" : "已停用")) : "重启中";
         $("pill_"+f).className = "pill " + (restart ? (en ? "on" : "off") : "off");
         const btn = $("btn_"+f);
-        btn.textContent = locked ? "锁定" : (en ? "停用" : "启用");
+        btn.textContent = _switching ? "设备重启中..." : (locked ? "锁定" : (en ? "停用" : "启用"));
         btn.dataset.on = en ? "1" : "0";
-        btn.disabled = locked;
-        if (locked) { btn.style.opacity = .45; btn.style.cursor = "not-allowed"; }
+        btn.disabled = locked || _switching;
+        if (locked || _switching) { btn.style.opacity = .45; btn.style.cursor = "not-allowed"; }
+        else { btn.style.opacity = 1; btn.style.cursor = ""; }
       }
       $("micdot").className = "dot " + ((m.mic !== "off" && restart) ? "on" : "off");
     }catch(e){ $("adot").className = "dot off"; }
@@ -269,6 +271,7 @@ async function toggleEasy(){
 }
 async function toggleFeat(feat){
   const btn = $("btn_"+feat);
+  if(btn.disabled) return;
   const on = btn.dataset.on === "1";
   const names = {easymd:"移动侦测", iva:"人形检测", motion:"运动估计(3DNR)", kg:"NR增益线程", mic:"声音+对讲"};
   const extra = feat === "mic" ? "\n注意：关闭后 APP 听音与对讲会同时失效。" : "";
@@ -277,8 +280,18 @@ async function toggleFeat(feat){
   try{
     const d = await (await fetch("/api/modules?" + feat + "=" + (on ? "off" : "on"))).json();
     toast(d.ok ? d.msg : ("失败: " + d.msg));
+    if(d.ok){
+      /* 切换 = 受控重启：锁住所有开关，避免连续点击造成连续重启（2026-12-09 实测 3 连点 -> 3 连重启，SSH 反复断） */
+      _switching = true;
+      setTimeout(()=>{ _switching = false; }, 120000);
+      ["easymd","iva","motion","kg","mic"].forEach(f=>{
+        const b = $("btn_"+f);
+        if(b){ b.disabled = true; b.style.opacity = .45; b.style.cursor = "not-allowed"; b.textContent = "设备重启中..."; }
+      });
+      $("adot").className = "dot off";
+      toast("设备正在重启（约 90 秒），页面会自动恢复");
+    }
   }catch(e){ toast("请求失败"); }
-  btn.disabled = false;
   setTimeout(refresh, 3000);
 }
 refresh(); setInterval(refresh, 2000);
